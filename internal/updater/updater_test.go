@@ -174,3 +174,71 @@ func TestSelfUpdateVerifySHA256AndReplace(t *testing.T) {
 		t.Fatalf("expected updated cache after SelfUpdate, got: %+v", cached)
 	}
 }
+
+func TestUpdaterFallbackBaseURLs(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("BOOMFLOW_CADENCE_MCP_HOME", home)
+	t.Setenv(EnvNoUpdateCheck, "")
+
+	newBinaryBytes := []byte("MOCK-FALLBACK-BINARY-v9.9.9")
+	sumBytes := sha256.Sum256(newBinaryBytes)
+	goodSum := hex.EncodeToString(sumBytes[:])
+
+	failingPrimary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "mirror unavailable", http.StatusBadGateway)
+	}))
+	defer failingPrimary.Close()
+
+	healthyFallback := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/releases/latest":
+			http.Redirect(w, r, "/releases/tag/v9.9.9", http.StatusFound)
+		case "/releases/download/v9.9.9/" + ChecksumsName:
+			fmt.Fprintf(w, "%s  %s\n", goodSum, AssetName)
+		case "/releases/download/v9.9.9/" + AssetName:
+			_, _ = w.Write(newBinaryBytes)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer healthyFallback.Close()
+
+	// Comma-separated override: failing primary falls back cleanly to healthy fallback
+	combined := failingPrimary.URL + ", " + healthyFallback.URL
+	chk, err := CheckForUpdate(context.Background(), combined, true, healthyFallback.Client())
+	if err != nil {
+		t.Fatalf("CheckForUpdate fallback failed: %v", err)
+	}
+	if !chk.UpdateAvailable || chk.LatestVersion != "9.9.9" || !strings.HasPrefix(chk.ReleaseURL, healthyFallback.URL) {
+		t.Fatalf("unexpected fallback check result: %+v", chk)
+	}
+
+	targetBin := filepath.Join(t.TempDir(), "boomflow-cadence-mcp.exe")
+	res, err := SelfUpdate(context.Background(), UpdateOptions{
+		BaseURL:         combined,
+		BinaryPaths:     []string{targetBin},
+		SkipPostInstall: true,
+		SkipHotReload:   true,
+		HTTPClient:      healthyFallback.Client(),
+		Out:             &bytes.Buffer{},
+	})
+	if err != nil {
+		t.Fatalf("SelfUpdate fallback failed: %v", err)
+	}
+	if !res.Updated || res.SHA256 != goodSum {
+		t.Fatalf("unexpected fallback SelfUpdate result: %+v", res)
+	}
+
+	// Verify env fallback & opt-out
+	t.Setenv(EnvBaseURL, "https://mirror.example.com/repo")
+	t.Setenv(EnvFallbackBaseURL, "")
+	urls := ResolveBaseURLs("")
+	if len(urls) != 2 || urls[0] != "https://mirror.example.com/repo" || urls[1] != DefaultBaseURL {
+		t.Fatalf("expected custom mirror + default fallback, got %+v", urls)
+	}
+	t.Setenv(EnvFallbackBaseURL, "none")
+	urlsNoFallback := ResolveBaseURLs("")
+	if len(urlsNoFallback) != 1 || urlsNoFallback[0] != "https://mirror.example.com/repo" {
+		t.Fatalf("expected fallback disabled with none, got %+v", urlsNoFallback)
+	}
+}

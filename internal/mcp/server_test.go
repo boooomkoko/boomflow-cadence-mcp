@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	assets "github.com/HappyZK/boomflow-cadence-mcp"
-	"github.com/HappyZK/boomflow-cadence-mcp/internal/protocol"
-	"github.com/HappyZK/boomflow-cadence-mcp/internal/updater"
+	assets "github.com/boooomkoko/boomflow-cadence-mcp"
+	"github.com/boooomkoko/boomflow-cadence-mcp/internal/protocol"
+	"github.com/boooomkoko/boomflow-cadence-mcp/internal/updater"
 )
 
 func TestMCPServerInitializeToolsResourcesAndReadOnlyGuard(t *testing.T) {
@@ -58,7 +58,9 @@ func TestMCPServerInitializeToolsResourcesAndReadOnlyGuard(t *testing.T) {
 				case "ping":
 					_, _ = c.Write([]byte(`{"id":"` + req.ID + `","status":"OK","result":{"pong":true,"bridgeVersion":"0.1.0","designs":["D:\\Mock\\DEMO.DSN"]}}` + "\n"))
 				case "inspect":
-					_, _ = c.Write([]byte(`{"id":"` + req.ID + `","status":"OK","result":{"scope":"designs","designs":[{"name":"D:\\Mock\\DEMO.DSN","isModified":false}]}}` + "\n"))
+					_, _ = c.Write([]byte(`{"id":"` + req.ID + `","status":"OK","result":{"scope":"designs","designs":[{"name":"D:\\Mock\\DEMO.DSN","isModified":false,"rootSchematic":"SCHEMATIC1"}]}}` + "\n"))
+				case "locate":
+					_, _ = c.Write([]byte(`{"id":"` + req.ID + `","status":"OK","result":{"located":true,"mode":"part","ref":"U1","page":"PAGE1"}}` + "\n"))
 				}
 			}(conn)
 		}
@@ -86,6 +88,9 @@ func TestMCPServerInitializeToolsResourcesAndReadOnlyGuard(t *testing.T) {
 		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"cadence_list_instances","arguments":{}}}`,
 		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"capture_eval_tcl","arguments":{"code":"puts hi"}}}`,
 		`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"capture_inspect","arguments":{"scope":"designs"}}}`,
+		`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"capture_locate","arguments":{"ref":"U1"}}}`,
+		`{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"capture_batch_edit","arguments":{"action":"nc_mark"}}}`,
+		`{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"allegro_board_ops","arguments":{"action":"quick_grid","grid_value":5,"grid_unit":"mil"}}}`,
 	}, "\n") + "\n"
 
 	// Seed a fresh update cache so cadence_list_instances surfaces updateAvailable without hitting the internet
@@ -94,7 +99,7 @@ func TestMCPServerInitializeToolsResourcesAndReadOnlyGuard(t *testing.T) {
 		CurrentVersion:  "0.1.0",
 		LatestVersion:   "9.9.9",
 		UpdateAvailable: true,
-		ReleaseURL:      "https://github.com/HappyZK/boomflow-cadence-mcp/releases/tag/v9.9.9",
+		ReleaseURL:      "https://github.com/boooomkoko/boomflow-cadence-mcp/releases/tag/v9.9.9",
 		CheckedAt:       time.Now().Unix(),
 	})
 	if err := os.WriteFile(updater.CacheFilePath(), cacheData, 0o644); err != nil {
@@ -113,23 +118,23 @@ func TestMCPServerInitializeToolsResourcesAndReadOnlyGuard(t *testing.T) {
 	}
 
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	if len(lines) != 6 {
-		t.Fatalf("expected 6 JSON-RPC responses (notification produces none), got %d:\n%s", len(lines), out.String())
+	if len(lines) != 9 {
+		t.Fatalf("expected 9 JSON-RPC responses (notification produces none), got %d:\n%s", len(lines), out.String())
 	}
 
 	// Verify initialize
 	if !strings.Contains(lines[0], `"boomflow-cadence-mcp"`) {
 		t.Fatalf("unexpected initialize response: %s", lines[0])
 	}
-	// Verify tools/list has all 11 tools
+	// Verify tools/list has all 15 tools
 	var toolsResp struct {
 		Result struct {
 			Tools []any `json:"tools"`
 		} `json:"result"`
 	}
 	_ = json.Unmarshal([]byte(lines[1]), &toolsResp)
-	if len(toolsResp.Result.Tools) != 11 {
-		t.Fatalf("expected 11 tools, got %d", len(toolsResp.Result.Tools))
+	if len(toolsResp.Result.Tools) != 15 {
+		t.Fatalf("expected 15 tools, got %d", len(toolsResp.Result.Tools))
 	}
 	// Verify embedded DBO resource returned
 	if !strings.Contains(lines[2], "SavePage") {
@@ -149,38 +154,85 @@ func TestMCPServerInitializeToolsResourcesAndReadOnlyGuard(t *testing.T) {
 	if !strings.Contains(lines[3], "Capture bridge") || !strings.Contains(lines[3], "0.1.0") {
 		t.Fatalf("expected outdated bridge warning in cadence_list_instances: %s", lines[3])
 	}
-	// Verify --readonly blocked capture_eval_tcl
-	if !strings.Contains(lines[4], `"isError":true`) || !strings.Contains(lines[4], "--readonly") {
-		t.Fatalf("expected readonly rejection on capture_eval_tcl, got: %s", lines[4])
+	// Verify --readonly blocked mutating tools
+	for _, idx := range []int{4, 7, 8} {
+		if !strings.Contains(lines[idx], `"isError":true`) || !strings.Contains(lines[idx], "--readonly") {
+			t.Fatalf("expected readonly rejection on line %d, got: %s", idx, lines[idx])
+		}
 	}
-	// Verify capture_inspect worked
+	// Verify read-only capture_inspect and capture_locate succeeded
 	if !strings.Contains(lines[5], "DEMO.DSN") || strings.Contains(lines[5], `"isError":true`) {
 		t.Fatalf("expected capture_inspect success, got: %s", lines[5])
 	}
+	if !strings.Contains(lines[6], `"located": true`) && !strings.Contains(lines[6], `\"located\": true`) {
+		t.Fatalf("expected capture_locate success, got: %s", lines[6])
+	}
 }
 
-func TestVersionSyncAndEmbeddedCaptureKnowledge(t *testing.T) {
+func TestVersionSyncAndEmbeddedKnowledgeAndBridgeSafety(t *testing.T) {
 	if ServerVersion != protocol.Version {
 		t.Fatalf("version mismatch: ServerVersion=%q protocol.Version=%q", ServerVersion, protocol.Version)
 	}
 	if !strings.Contains(assets.CaptureBridgeTCL, `variable version "`+protocol.Version+`"`) {
 		t.Fatalf("CaptureBridgeTCL version is not synced to %s", protocol.Version)
 	}
-	// Verify bridge runtime fixes
+	if !strings.Contains(assets.AllegroBridgeSKILL, `defvar(bfmcp_bridge_version "`+protocol.Version+`")`) {
+		t.Fatalf("AllegroBridgeSKILL version is not synced to %s", protocol.Version)
+	}
+
+	// Verify both embedded bridge scripts are 100% pure ASCII (required for SPB 16.6 Tcl 8.4 & SKILL on Chinese Windows)
+	for name, content := range map[string]string{
+		"capture_mcp_bridge.tcl": assets.CaptureBridgeTCL,
+		"allegro_mcp_bridge.il":  assets.AllegroBridgeSKILL,
+	} {
+		for i := 0; i < len(content); i++ {
+			if content[i] > 127 {
+				t.Fatalf("%s contains non-ASCII byte 0x%02x at offset %d", name, content[i], i)
+			}
+		}
+	}
+
+	// Verify Capture bridge runtime fixes & Tcl 8.4 (SPB 16.6) compatibility
 	for _, want := range []string{
 		`if {$rc != 0 && $rc != 2}`,
 		`NewNetsIter`,
 		`pinNetById`,
 		`\"isMetric\":%d`,
+		`proc ::BoomFlowMCP::lassign`,
+		`proc ::BoomFlowMCP::dict`,
+		`proc ::BoomFlowMCP::b64EncodePure`,
+		`DboValue_DEFAULT_OBJECT_COLOR`,
+		`NewEffectivePropsIter`,
+		`RemoveLib`,
+		`offpage_audit`,
 	} {
 		if !strings.Contains(assets.CaptureBridgeTCL, want) {
-			t.Fatalf("CaptureBridgeTCL missing expected fix %q", want)
+			t.Fatalf("CaptureBridgeTCL missing expected feature/fix %q", want)
 		}
 	}
 	if strings.Count(assets.CaptureBridgeTCL, `\"isMetric\":%d`) < 2 {
 		t.Fatalf("expected isMetric in both pages and page_summary/parts inspect scopes")
 	}
-	// Verify embedded Capture DBO engineering guide contains key crash-prevention & UI placement rules
+
+	// Verify Allegro bridge hardening features
+	for _, want := range []string{
+		`bfmcp_deferred_init_ms`,
+		`bfmcp_ready_timeout_ms`,
+		`bfmcp_arm_ready_watchdog`,
+		`bfmcp_is_ipc_connect_timeout`,
+		`bfmcp_backoff_ms`,
+		`bfmcp_is_stale_cid`,
+		`bfmcp_ensure_loaded`,
+		`tconc(`,
+		`SHUTDOWN\n`,
+		`--bridge-version`,
+	} {
+		if !strings.Contains(assets.AllegroBridgeSKILL, want) {
+			t.Fatalf("AllegroBridgeSKILL missing expected hardening %q", want)
+		}
+	}
+
+	// Verify embedded Capture DBO engineering guide contains key crash-prevention & BoomFlow lessons
 	for _, want := range []string{
 		"GetOffPageSymbol",
 		"DboNetSymbolToDboOffPageSymbol",
@@ -193,9 +245,30 @@ func TestVersionSyncAndEmbeddedCaptureKnowledge(t *testing.T) {
 		"DboGraphicBoxInst_sGetLineStyle",
 		"NewCommentGraphicsIter",
 		"NewNetsIter",
+		"DboValue_DEFAULT_OBJECT_COLOR",
+		"RemoveLib",
+		"NewEffectivePropsIter",
+		"GetRootSchematic",
 	} {
 		if !strings.Contains(assets.CaptureDBOGuide, want) {
 			t.Fatalf("CaptureDBOGuide missing expected guidance %q", want)
+		}
+	}
+
+	// Verify embedded Allegro SKILL engineering guide contains key BoomFlow lessons
+	for _, want := range []string{
+		"ads_sdart",
+		"axlOpenDesignForBatch",
+		"axlLoadSymbol",
+		"axlPathSegGet",
+		"axlUIAppMode",
+		"axlRunBatchDBProgram",
+		"axlStepSet",
+		"axlDBCloak",
+		"bfmcp_ensure_loaded",
+	} {
+		if !strings.Contains(assets.AllegroSKILLGuide, want) {
+			t.Fatalf("AllegroSKILLGuide missing expected guidance %q", want)
 		}
 	}
 }

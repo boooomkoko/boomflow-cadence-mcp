@@ -1,13 +1,13 @@
 # OrCAD Capture Tcl/DBO Engineering Guide (for AI Agents)
 
-Battle-tested patterns verified on OrCAD Capture CIS (SPB 17.2 / 17.4 / 22.1 / 23.1+).
+Battle-tested patterns verified on OrCAD Capture CIS (**SPB 16.6 / 17.2 / 17.4 / 22.1 / 23.1 / 24.1+**), including engineering lessons shared with BoomFlow Desktop.
 
 ## 1. Standard Safe Edit Workflow
 
 1. Call `cadence_list_instances(app="capture")` to verify the running Capture instance and open `.DSN`.
-2. Call `capture_inspect` (`scope="designs"`, `"pages"`, `"page_summary"`, `"parts"`) to inspect target objects and check `isMetric` (`0` = imperial inches, `1` = metric mm).
+2. Call `capture_inspect` (`scope="designs"`, `"pages"`, `"page_summary"`, `"parts"`, `"properties"`, `"offpage_audit"`, `"bom"`) to inspect target objects, confirm the **Make Root** schematic (`rootSchematic` / `isRoot`), and check `isMetric` (`0` = imperial inches, `1` = metric mm).
 3. Call `capture_backup_design` to create a timestamped `.DSN` backup on disk before any mutation.
-4. Perform edits via `capture_eval_tcl` or `capture_run_script` (always UTF-8 safe). Wrap multi-step logic in a `proc` and **always guard DBO object handles against `"NULL"` / `""`**.
+4. Prefer built-in tools (`capture_locate`, `capture_batch_edit`) for navigation, property batch edits, NC marking, and `.olb` placement. For custom edits via `capture_eval_tcl` or `capture_run_script`, wrap multi-step logic in a `proc` and **always guard DBO object handles against `"NULL"` / `""`**.
 5. Re-inspect or run a read-only verification script (iterating `DboSchematic::NewNetsIter`) to confirm zero mismatches.
 6. Call `capture_save_design` — **always save pages with `SavePage` before `DboSession_SaveDesign`**.
 
@@ -65,7 +65,12 @@ delete_DboLibViewsIter $sIter
 | Calling `NewVectorsIter` directly on `DboLibPart` fails | Call the base-class SWIG function: `[DboGraphicObject_NewVectorsIter $lp $st $::IterDefs_ALL]` and `[DboGraphicObject_SetBoundingBox $lp $rect]`. |
 | Reading `CRect` corners (`sGetCRectTopLeftX` does not exist) | Use `set tl [DboTclHelper_sGetCRectTopLeft $r]; set x [DboTclHelper_sGetCPointX $tl]`. |
 | Modifying a shared Design Cache package changes **all** instances using it | Clone into distinct cache packages with `[$design CopyPackageAll $origPkg $newNameCs $st]`, edit pins/graphics, call `[$design SavePackageAll $newPkg]`, then swap each instance via `ReplaceInst`. |
-| `source file.tcl` on Chinese Windows uses GBK/CP936 | Use `capture_run_script` (calls `source -encoding utf-8`) or `capture_eval_tcl` (UTF-8 Base64 safe). |
+| `source file.tcl` on Chinese Windows uses GBK/CP936 | Use `capture_run_script` (calls `source -encoding utf-8` on Tcl 8.5+, safe fallback on SPB 16.6 Tcl 8.4) or `capture_eval_tcl` (UTF-8 Base64 safe). |
+| **Setting part/text color to `0` turns objects PINK** | In Capture's 48-color palette, `0` is `COLOR0` (Pink!), **not** default color. Always restore default color with `$::DboValue_DEFAULT_OBJECT_COLOR` (`48`), and use `$::DboValue_COLOR45` (`45`) for NC/DNP grey. |
+| **Stale `.olb` cache in `DboSession` hides newly added symbols** | After modifying or appending to an `.olb` file externally, Capture keeps the old library handle cached. Call `::BoomFlowMCP::evictLibCache $olbPath` (`$sess GetLib` → `$sess RemoveLib`) before `PlaceNew`/`PlacePart`. |
+| **Iterating all schematics edits old/backup folders** | Designs often keep backup `SCHEMATIC` folders. Always scope engineering audits and edits to the active **Make Root** schematic via `[$design GetRootSchematic $st]` / `::BoomFlowMCP::getRootSchematic $design $st`. |
+| **Checking editable vs. read-only part properties** | Only the 4-arg `DboEffectivePropsIter` signature (`NextEffectiveProp $nameCStr $valCStr $propType $editablePtr` + `DboTclHelper_sGetInt $editablePtr`) matches Capture's own Property Editor read-only flags. |
+| **OrCAD Capture 16.6 (Tcl 8.4) syntax errors** | SPB 16.6 embeds `tcl84.dll`: no native `dict`, `lassign`, `{*}`, `in`/`ni`, `clock milliseconds`, `binary encode base64`, or `source -encoding`. Also `PlaceNew` may require a 3rd arg (`0`) or fail over to `PlacePart ... "FALSE"`. |
 
 ## 4. Crash Prevention: Guarding `NULL` DBO Handles & Design Cache Symbols
 
@@ -284,11 +289,56 @@ set newInst [$page ReplaceInst $oldPlaced [DboTclHelper_sMakeCString "MY_PKG_J1"
 $page MarkModified
 ```
 
-## 8. Logging & Tcl Execution Hygiene
+## 8. Logging, Built-in Helpers & Tcl Execution Hygiene
 
 Inside `capture_eval_tcl` or `capture_run_script`:
 - Both the last expression value and top-level `return $val` are returned as `result` (bridge v0.1.1+).
 - Call `::BoomFlowMCP::emit "message"` to append progress lines returned in `output`.
+- Built-in bridge helpers available directly to your scripts (v0.3.0+):
+  - `::BoomFlowMCP::getRootSchematic $designObj $st` — resolves the active Make Root `DboSchematic` (falls back across `GetRootSchematic`/`GetRootView`).
+  - `::BoomFlowMCP::evictLibCache $olbPath` — releases a stale cached `.olb` library handle from `DboSession` (`GetLib` + `RemoveLib`) before calling `PlaceNew`/`PlacePart`.
+  - `::BoomFlowMCP::refreshPage $pageObj` — runs `MarkModified`, `DboTclHelper_sEvalPage $pageObj`, and `ZoomRedraw` so DBO edits immediately repaint in the schematic canvas.
+  - `::BoomFlowMCP::ensureLoaded $filePath` — loads a local `.tcl` helper file and auto hot-reloads whenever its `mtime:size` changes.
 - **Wrap multi-step scripts in a `proc`**: `capture_eval_tcl` runs in global scope (`uplevel #0`), so top-level variables/arrays persist across calls and can cause stale-state bugs if not isolated.
 - **No quotes inside Tcl array keys**: write `set map(${ref}.${pin}) $val`, **not** `set map("${ref}.${pin}") $val` (Tcl treats quotes inside `(...)` as literal key characters).
 - **Brace variables before literal parentheses**: write `${obj}(${name})`, **not** `$obj($name)` (Tcl parses `$obj(...)` as an array element lookup).
+
+## 9. Property Editor, Color Palette & SPB 16.6 Patterns
+
+### 9.1 Reading Effective Properties with Accurate Editable Flags
+```tcl
+set st [DboState]
+set it [$partObj NewEffectivePropsIter $st]
+set nCs [DboTclHelper_sMakeCString ""]
+set vCs [DboTclHelper_sMakeCString ""]
+set pType [DboTclHelper_sMakeDboValueType]
+set edPtr [DboTclHelper_sMakeInt]
+while {1} {
+    set rs [$it NextEffectiveProp $nCs $vCs $pType $edPtr]
+    if {$rs eq "NULL" || ![$rs OK]} { break }
+    set name [DboTclHelper_sGetConstCharPtr $nCs]
+    set val  [DboTclHelper_sGetConstCharPtr $vCs]
+    set editable [DboTclHelper_sGetInt $edPtr] ;# 1 = editable, 0 = read-only
+}
+catch {delete_DboEffectivePropsIter $it}
+```
+
+### 9.2 O(1) Cross-Page Locate & UI Refresh
+```tcl
+# Jump directly to a known schematic/page + objectId without scanning every page
+OPage $schName $rawPageName
+UnSelectAll
+SelectObjectById $objectId
+Menu "View::Zoom::Selection"
+Menu "View::Zoom::Out"
+ZoomRedraw
+```
+
+### 9.3 Color Restoration Without the Pink (`COLOR0`) Bug
+```tcl
+set defaultColor [expr {[info exists ::DboValue_DEFAULT_OBJECT_COLOR] ? $::DboValue_DEFAULT_OBJECT_COLOR : 48}]
+set greyColor    [expr {[info exists ::DboValue_COLOR45] ? $::DboValue_COLOR45 : 45}]
+# Never pass 0 to SetColor when clearing highlights/NC — 0 is COLOR0 (Pink)!
+$partObj SetColor $defaultColor
+::BoomFlowMCP::refreshPage $pageObj
+```

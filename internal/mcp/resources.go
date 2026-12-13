@@ -3,7 +3,7 @@ package mcp
 import (
 	"fmt"
 
-	assets "github.com/HappyZK/boomflow-cadence-mcp"
+	assets "github.com/boooomkoko/boomflow-cadence-mcp"
 )
 
 type ResourceDef struct {
@@ -26,14 +26,14 @@ func (s *Server) buildResources() []ResourceDef {
 		{
 			URI:         "cadence://docs/capture-dbo-guide",
 			Name:        "OrCAD Capture Tcl/DBO Engineering Guide",
-			Description: "Battle-tested OrCAD Capture SWIG/DBO & UI Tcl patterns and pitfalls (17.2/17.4/22.1/23.1+): NULL-handle crash prevention, PlaceWire/PlaceOffPage/PlaceRectangle with metric/imperial coordinates, highlight box styling, DboSchematicNet verification, Design Cache cloning, ReplaceInst, SavePage+SaveDesign, and UTF-8.",
+			Description: "Battle-tested OrCAD Capture SWIG/DBO & UI Tcl patterns (SPB 16.6-24.1+): NULL-handle crash prevention, COLOR0=Pink vs Default(48) color trap, DboSession::RemoveLib .olb cache eviction, 4-arg DboEffectivePropsIter, Make Root scoping, PlaceWire/PlaceOffPage metric/imperial coords, DboSchematicNet verification, Tcl 8.4 (16.6) rules, and SavePage+SaveDesign.",
 			MimeType:    "text/markdown",
 			Text:        assets.CaptureDBOGuide,
 		},
 		{
 			URI:         "cadence://docs/allegro-skill-guide",
 			Name:        "Cadence Allegro PCB SKILL Engineering Guide",
-			Description: "Battle-tested Allegro PCB Editor SKILL patterns (axlDBGetDesign, layers, components, nets, DRC, safe mutations, and save workflow).",
+			Description: "Battle-tested Allegro PCB Editor SKILL patterns (SPB 16.6-24.1+): axlDBGetDesign, stackup/DFM/paths/shortcuts, ads_sdart env reload trap, axlOpenDesignForBatch(\"wfl\"), axlLoadSymbol/pad->figure/axlPathSegGet 17.2 pitfalls, axlUIAppMode restore, axlRunBatchDBProgram safety, axlStepSet calibration, and Qt -nographic dock protection.",
 			MimeType:    "text/markdown",
 			Text:        assets.AllegroSKILLGuide,
 		},

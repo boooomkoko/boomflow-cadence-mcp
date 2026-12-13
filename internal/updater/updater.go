@@ -18,16 +18,17 @@ import (
 	"strings"
 	"time"
 
-	"github.com/HappyZK/boomflow-cadence-mcp/internal/protocol"
+	"github.com/boooomkoko/boomflow-cadence-mcp/internal/protocol"
 )
 
 const (
-	DefaultBaseURL   = "https://github.com/HappyZK/boomflow-cadence-mcp"
-	EnvBaseURL       = "BOOMFLOW_MCP_RELEASE_BASE_URL"
-	EnvNoUpdateCheck = "BOOMFLOW_MCP_NO_UPDATE_CHECK"
-	CacheTTL         = 24 * time.Hour
-	AssetName        = "boomflow-cadence-mcp-windows-amd64.exe"
-	ChecksumsName    = "SHA256SUMS.txt"
+	DefaultBaseURL     = "https://github.com/boooomkoko/boomflow-cadence-mcp"
+	EnvBaseURL         = "BOOMFLOW_MCP_RELEASE_BASE_URL"
+	EnvFallbackBaseURL = "BOOMFLOW_MCP_FALLBACK_RELEASE_BASE_URL"
+	EnvNoUpdateCheck   = "BOOMFLOW_MCP_NO_UPDATE_CHECK"
+	CacheTTL           = 24 * time.Hour
+	AssetName          = "boomflow-cadence-mcp-windows-amd64.exe"
+	ChecksumsName      = "SHA256SUMS.txt"
 )
 
 // CheckResult holds the result of checking for a newer GitHub Release.
@@ -66,16 +67,63 @@ type UpdateResult struct {
 	ReleaseURL      string   `json:"releaseUrl,omitempty"`
 }
 
-// BaseURL resolves the release base URL (supports custom mirrors via BOOMFLOW_MCP_RELEASE_BASE_URL).
+// ResolveBaseURLs returns the ordered list of release base URLs to try (primary + fallbacks).
+// Supports comma-separated mirrors in override / BOOMFLOW_MCP_RELEASE_BASE_URL and
+// optional BOOMFLOW_MCP_FALLBACK_RELEASE_BASE_URL ("none"/"off" disables fallback).
+func ResolveBaseURLs(override string) []string {
+	var rawList []string
+	appendSplit := func(v string) {
+		for _, part := range strings.Split(v, ",") {
+			u := strings.TrimRight(strings.TrimSpace(part), "/")
+			if u == "" {
+				continue
+			}
+			lower := strings.ToLower(u)
+			if lower == "none" || lower == "off" || lower == "false" || lower == "disabled" {
+				continue
+			}
+			rawList = append(rawList, u)
+		}
+	}
+
+	if strings.TrimSpace(override) != "" {
+		appendSplit(override)
+	} else {
+		envPrimary := strings.TrimSpace(os.Getenv(EnvBaseURL))
+		if envPrimary != "" {
+			appendSplit(envPrimary)
+		}
+		envFallback := strings.TrimSpace(os.Getenv(EnvFallbackBaseURL))
+		if envFallback != "" {
+			lower := strings.ToLower(envFallback)
+			if lower != "none" && lower != "off" && lower != "false" && lower != "disabled" {
+				appendSplit(envFallback)
+			}
+		} else if envPrimary != "" {
+			// When a custom mirror is configured without disabling fallback, fall back to official GitHub Releases.
+			rawList = append(rawList, DefaultBaseURL)
+		}
+	}
+
+	if len(rawList) == 0 {
+		return []string{DefaultBaseURL}
+	}
+	seen := make(map[string]bool, len(rawList))
+	out := make([]string, 0, len(rawList))
+	for _, u := range rawList {
+		k := strings.ToLower(u)
+		if !seen[k] {
+			seen[k] = true
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
+// BaseURL resolves the primary release base URL (supports custom mirrors via BOOMFLOW_MCP_RELEASE_BASE_URL).
 func BaseURL(override string) string {
-	u := strings.TrimSpace(override)
-	if u == "" {
-		u = strings.TrimSpace(os.Getenv(EnvBaseURL))
-	}
-	if u == "" {
-		u = DefaultBaseURL
-	}
-	return strings.TrimRight(u, "/")
+	urls := ResolveBaseURLs(override)
+	return urls[0]
 }
 
 // IsDisabled returns true when automatic update checks are opted out via environment variable.
@@ -297,7 +345,8 @@ func extractTagFromURL(loc string) string {
 	return tag
 }
 
-// CheckForUpdate checks GitHub Releases for a newer version (using 24h cache unless forceRefresh).
+// CheckForUpdate checks GitHub Releases (and optional mirrors/fallbacks) for a newer version
+// (using 24h cache unless forceRefresh).
 func CheckForUpdate(ctx context.Context, baseURL string, forceRefresh bool, client *http.Client) (*CheckResult, error) {
 	if !forceRefresh {
 		if IsDisabled() {
@@ -308,18 +357,29 @@ func CheckForUpdate(ctx context.Context, baseURL string, forceRefresh bool, clie
 		}
 	}
 
-	tag, err := FetchLatestTag(ctx, baseURL, client)
-	if err != nil {
-		return nil, err
+	candidates := ResolveBaseURLs(baseURL)
+	var tag string
+	var chosenBase string
+	var lastErr error
+	for _, cand := range candidates {
+		t, err := FetchLatestTag(ctx, cand, client)
+		if err == nil && t != "" {
+			tag = t
+			chosenBase = cand
+			break
+		}
+		lastErr = err
 	}
-	base := BaseURL(baseURL)
+	if tag == "" {
+		return nil, lastErr
+	}
 	latestNorm := NormalizeVersion(tag)
 	avail := CompareVersions(latestNorm, protocol.Version) > 0
 	res := CheckResult{
 		CurrentVersion:  protocol.Version,
 		LatestVersion:   latestNorm,
 		UpdateAvailable: avail,
-		ReleaseURL:      base + "/releases/tag/" + FormatTag(tag),
+		ReleaseURL:      chosenBase + "/releases/tag/" + FormatTag(tag),
 		CheckedAt:       time.Now().Unix(),
 	}
 	if avail {
@@ -489,28 +549,39 @@ func SelfUpdate(ctx context.Context, opts UpdateOptions) (*UpdateResult, error) 
 	if out == nil {
 		out = io.Discard
 	}
-	base := BaseURL(opts.BaseURL)
+	candidates := ResolveBaseURLs(opts.BaseURL)
 	client := opts.HTTPClient
 	if client == nil {
 		client = &http.Client{Timeout: 2 * time.Minute}
 	}
 
+	chosenBase := candidates[0]
 	tag := FormatTag(opts.TargetVersion)
 	if tag == "" {
-		fmt.Fprintf(out, "Checking latest release from %s ...\n", base)
-		var err error
-		tag, err = FetchLatestTag(ctx, base, client)
-		if err != nil {
-			return nil, fmt.Errorf("check latest release: %w", err)
+		var lastErr error
+		for _, cand := range candidates {
+			fmt.Fprintf(out, "Checking latest release from %s ...\n", cand)
+			t, err := FetchLatestTag(ctx, cand, client)
+			if err == nil && t != "" {
+				tag = FormatTag(t)
+				chosenBase = cand
+				break
+			}
+			lastErr = err
+			if len(candidates) > 1 {
+				fmt.Fprintf(out, "Source %s check failed (%v), trying next source...\n", cand, err)
+			}
 		}
-		tag = FormatTag(tag)
+		if tag == "" {
+			return nil, fmt.Errorf("check latest release: %w", lastErr)
+		}
 	}
 
 	targetVer := NormalizeVersion(tag)
 	res := &UpdateResult{
 		PreviousVersion: protocol.Version,
 		NewVersion:      targetVer,
-		ReleaseURL:      base + "/releases/tag/" + tag,
+		ReleaseURL:      chosenBase + "/releases/tag/" + tag,
 	}
 
 	if !opts.Force && CompareVersions(targetVer, protocol.Version) <= 0 {
@@ -529,40 +600,69 @@ func SelfUpdate(ctx context.Context, opts UpdateOptions) (*UpdateResult, error) 
 		return res, nil
 	}
 
-	// 1. Download SHA256SUMS.txt
-	sumsURL := fmt.Sprintf("%s/releases/download/%s/%s", base, tag, ChecksumsName)
-	fmt.Fprintf(out, "Downloading %s ...\n", ChecksumsName)
-	sumsBody, err := httpGetBytes(ctx, client, sumsURL)
-	if err != nil {
-		return nil, fmt.Errorf("download %s (required for SHA-256 verification): %w", ChecksumsName, err)
-	}
-	checksums := ParseChecksums(strings.NewReader(string(sumsBody)))
-	expectedSum, ok := checksums[strings.ToLower(AssetName)]
-	if !ok {
-		return nil, fmt.Errorf("%s does not contain a checksum for %s", ChecksumsName, AssetName)
+	// Build download order starting from chosenBase, then remaining fallback URLs.
+	downloadBases := make([]string, 0, len(candidates))
+	downloadBases = append(downloadBases, chosenBase)
+	for _, c := range candidates {
+		if !strings.EqualFold(c, chosenBase) {
+			downloadBases = append(downloadBases, c)
+		}
 	}
 
-	// 2. Download binary to temp file
-	assetURL := fmt.Sprintf("%s/releases/download/%s/%s", base, tag, AssetName)
-	fmt.Fprintf(out, "Downloading %s (%s) ...\n", AssetName, tag)
 	tmpDir, err := os.MkdirTemp("", "bfmcp-update-*")
 	if err != nil {
 		return nil, err
 	}
 	defer os.RemoveAll(tmpDir)
-
 	stagedBin := filepath.Join(tmpDir, "boomflow-cadence-mcp.exe")
-	if err := httpDownloadToFile(ctx, client, assetURL, stagedBin); err != nil {
-		return nil, fmt.Errorf("download %s: %w", AssetName, err)
-	}
 
-	// 3. Verify SHA-256 checksum strictly
-	actualSum, err := FileSHA256(stagedBin)
-	if err != nil {
-		return nil, fmt.Errorf("hash downloaded binary: %w", err)
+	// 1-3. Download SHA256SUMS.txt + binary with automatic mirror fallback and strict SHA-256 verification.
+	var actualSum string
+	var downloadErr error
+	for i, base := range downloadBases {
+		sumsURL := fmt.Sprintf("%s/releases/download/%s/%s", base, tag, ChecksumsName)
+		fmt.Fprintf(out, "Downloading %s from %s ...\n", ChecksumsName, base)
+		sumsBody, err := httpGetBytes(ctx, client, sumsURL)
+		if err != nil {
+			downloadErr = fmt.Errorf("download %s (required for SHA-256 verification): %w", ChecksumsName, err)
+			if i+1 < len(downloadBases) {
+				fmt.Fprintf(out, "Primary download failed (%v), falling back...\n", err)
+			}
+			continue
+		}
+		checksums := ParseChecksums(strings.NewReader(string(sumsBody)))
+		expectedSum, ok := checksums[strings.ToLower(AssetName)]
+		if !ok {
+			downloadErr = fmt.Errorf("%s does not contain a checksum for %s", ChecksumsName, AssetName)
+			continue
+		}
+
+		assetURL := fmt.Sprintf("%s/releases/download/%s/%s", base, tag, AssetName)
+		fmt.Fprintf(out, "Downloading %s (%s) ...\n", AssetName, tag)
+		if err := httpDownloadToFile(ctx, client, assetURL, stagedBin); err != nil {
+			downloadErr = fmt.Errorf("download %s: %w", AssetName, err)
+			if i+1 < len(downloadBases) {
+				fmt.Fprintf(out, "Binary download failed (%v), falling back...\n", err)
+			}
+			continue
+		}
+
+		sum, err := FileSHA256(stagedBin)
+		if err != nil {
+			downloadErr = fmt.Errorf("hash downloaded binary: %w", err)
+			continue
+		}
+		if !strings.EqualFold(sum, expectedSum) {
+			_ = os.Remove(stagedBin)
+			return nil, fmt.Errorf("SHA-256 mismatch for %s: expected %s, got %s", AssetName, expectedSum, sum)
+		}
+		actualSum = sum
+		res.ReleaseURL = base + "/releases/tag/" + tag
+		downloadErr = nil
+		break
 	}
-	if !strings.EqualFold(actualSum, expectedSum) {
-		return nil, fmt.Errorf("SHA-256 mismatch for %s: expected %s, got %s", AssetName, expectedSum, actualSum)
+	if downloadErr != nil {
+		return nil, downloadErr
 	}
 	res.SHA256 = actualSum
 	fmt.Fprintf(out, "SHA-256 verified: %s\n", actualSum)

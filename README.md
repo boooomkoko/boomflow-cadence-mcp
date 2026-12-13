@@ -19,16 +19,16 @@
 ## Key Features
 
 - **Zero Runtime Dependencies**: Compiled as a single static Go binary (`boomflow-cadence-mcp.exe`) using the Go standard library only — **no Node.js, no Python, no npm, no MSVC required** on hardware engineers' Windows workstations.
-- **OrCAD Capture Universal Bridge (Pure Tcl)**: Works directly inside Capture's built-in Tcl 8.6 interpreter (`capAutoLoad`) with zero external processes, UTF-8 Base64 framing (no Chinese/GBK mojibake), and explicit `SavePage` + `DboSession_SaveDesign` verification.
-- **Allegro PCB Universal Bridge (SKILL + Built-in Go Relay)**: Spawns `boomflow-cadence-mcp.exe relay` via `ipcBeginProcess`, replacing Node.js relays completely. Automatically stages multi-line SKILL scripts and large return payloads through temporary files to avoid IPC line-length truncation, with UI-timer dispatch and deadlock recovery.
-- **Automatic Multi-Instance Discovery**: Open multiple Capture or Allegro windows simultaneously — each bridge binds the next free loopback port (`18330–18349` for Capture, `18350–18369` for Allegro) and registers itself under `%LOCALAPPDATA%\boomflow-cadence-mcp\instances\`.
+- **OrCAD Capture Universal Bridge (Pure Tcl 8.4 & 8.6 — SPB 16.6–24.1+)**: Works inside both Capture 16.6 (`tcl84.dll`, via zero-overhead Tcl 8.4 compatibility shims + pure-Tcl Base64 fallback) and Capture 17.2–24.1+ (`tcl86`), with UTF-8 Base64 framing, Make Root schematic scoping, O(1) navigation, safe batch property/NC/`.olb` operations, and verified `SavePage` + `DboSession_SaveDesign`.
+- **Allegro PCB Universal Bridge (Hardened SKILL + Built-in Go Relay)**: Spawns `boomflow-cadence-mcp.exe relay` via `ipcBeginProcess` with 500ms deferred startup (avoids large-board `cdsServIpc` timeouts), 12s `READY` watchdog, stderr timeout recovery, exponential backoff, stale `cid` filtering, O(1) bounded `tconc` queue, and `mtime:size` script hot-reload (`bfmcp_ensure_loaded`).
+- **Multi-Version SPB Discovery & Multi-Instance Auto-Connect**: Discovers all Cadence SPB / OrCAD installations (`16.6–25.1+`) via Windows Registry, environment variables, `PATH`, and drives `C:`–`H:`. Open multiple Capture or Allegro windows simultaneously — each bridge binds the next free loopback port (`18330–18349` for Capture, `18350–18369` for Allegro) and registers under `%LOCALAPPDATA%\boomflow-cadence-mcp\instances\`.
 - **Secure by Default**:
   - Binds **strictly to `127.0.0.1`** loopback only.
   - Generates a **random 256-bit per-session secret token** (no hardcoded credentials!) with Challenge + HMAC-SHA256 authentication.
   - Supports `--readonly` mode for safe auditing/review sessions.
   - Built-in `.DSN` and `.brd` timestamped backup tools.
-- **Built-in OTA Update Check & One-Command Self-Update**: Automatically notifies about newer releases (24h cached, offline-safe, zero GitHub API rate limit) and bridge version drift in `cadence_list_instances` / `doctor`. Upgrade anytime via `boomflow-cadence-mcp.exe update` with strict `SHA256SUMS.txt` verification, Windows locked-`.exe` atomic swap, and automatic live Capture bridge hot-reload.
-- **Built-in Cadence Engineering Knowledge (MCP Resources)**: Ships embedded OrCAD Capture DBO and Allegro SKILL cheat sheets (`cadence://docs/capture-dbo-guide`, `cadence://docs/allegro-skill-guide`) so AI models avoid common SWIG/DBO and SKILL pitfalls on the first try.
+- **Built-in OTA Update Check & Fallback Self-Update**: Automatically notifies about newer releases (24h cached, offline-safe, zero GitHub API rate limit) and bridge version drift for **both Capture & Allegro** in `cadence_list_instances` / `doctor`. Upgrade anytime via `boomflow-cadence-mcp.exe update` with strict `SHA256SUMS.txt` verification, automatic mirror fallback (`BOOMFLOW_MCP_RELEASE_BASE_URL` / `BOOMFLOW_MCP_FALLBACK_RELEASE_BASE_URL`), Windows locked-`.exe` atomic swap, and live Capture hot-reload.
+- **Built-in Cadence Engineering Knowledge (MCP Resources)**: Ships battle-tested OrCAD Capture DBO and Allegro SKILL engineering guides (`cadence://docs/capture-dbo-guide`, `cadence://docs/allegro-skill-guide`) synced with BoomFlow's production lessons so AI models avoid common SWIG/DBO and SKILL pitfalls on the first try.
 
 ---
 
@@ -42,7 +42,7 @@ Any MCP Client (Claude Desktop / Claude Code / Cursor / Antigravity / Codex / Wi
 │  boomflow-cadence-mcp.exe (Single Go Binary — Zero Dependencies)   │
 │  • Auto-discovers running Capture & Allegro instances              │
 │  • Per-session random 256-bit token + HMAC-SHA256 auth             │
-│  • 11 MCP Tools + 3 Embedded Docs Resources + 2 Workflow Prompts   │
+│  • 15 MCP Tools + 3 Embedded Docs Resources + 2 Workflow Prompts   │
 │  • Optional --readonly mode & pre-edit .DSN/.brd backups           │
 └───────────────┬──────────────────────────────────┬─────────────────┘
                 │ 127.0.0.1:18330-18349            │ 127.0.0.1:18350-18369
@@ -66,8 +66,8 @@ Any MCP Client (Claude Desktop / Claude Code / Cursor / Antigravity / Codex / Wi
 
 ## Supported Cadence Versions
 
-- **Cadence OrCAD Capture / Capture CIS**: SPB 17.2, 17.4, 22.1, 23.1, 24.1 (Windows)
-- **Cadence Allegro PCB Editor / OrCAD PCB Designer**: SPB 16.6, 17.2, 17.4, 22.1, 23.1, 24.1 (Windows)
+- **Cadence OrCAD Capture / Capture CIS**: SPB **16.6 (Tcl 8.4)**, 17.2, 17.4, 22.1, 23.1, 24.1+ (Windows)
+- **Cadence Allegro PCB Editor / OrCAD PCB Designer**: SPB **16.6**, 17.2, 17.4, 22.1, 23.1, 24.1+ (Windows)
 
 ---
 
@@ -80,7 +80,7 @@ Download `boomflow-cadence-mcp-windows-amd64.exe` (rename to `boomflow-cadence-m
 
 **Option B — Build from source** (Go 1.24+, zero external dependencies):
 ```powershell
-git clone https://github.com/HappyZK/boomflow-cadence-mcp.git
+git clone https://github.com/boooomkoko/boomflow-cadence-mcp.git
 cd boomflow-cadence-mcp
 go build -trimpath -ldflags "-s -w" -o bin/boomflow-cadence-mcp.exe ./cmd/boomflow-cadence-mcp
 ```
@@ -117,7 +117,7 @@ Verify live connectivity or upgrade to the latest release at any time:
 
 > **Air-gapped / custom mirror options**:
 > - Set `BOOMFLOW_MCP_NO_UPDATE_CHECK=1` to disable automatic background update checks completely.
-> - Set `BOOMFLOW_MCP_RELEASE_BASE_URL=https://<your-mirror>/HappyZK/boomflow-cadence-mcp` to use a custom GitHub mirror or proxy.
+> - Set `BOOMFLOW_MCP_RELEASE_BASE_URL=https://<your-mirror>/boooomkoko/boomflow-cadence-mcp` (comma-separated list supported) to use a custom mirror or proxy; automatically falls back to GitHub Releases unless `BOOMFLOW_MCP_FALLBACK_RELEASE_BASE_URL=none` is set.
 
 ### 3. Configure Your AI / MCP Client
 
@@ -158,13 +158,17 @@ claude mcp add boomflow-cadence -- "$env:LOCALAPPDATA\boomflow-cadence-mcp\bin\b
 
 | Tool | Target | Mode | Description |
 | :--- | :--- | :--- | :--- |
-| `cadence_list_instances` | Both | Read-only | Discover all running Capture & Allegro bridge instances with live ping latency and open design paths |
-| `capture_inspect` | OrCAD Capture | Read-only | Inspect open designs, schematic pages, page summary, placed parts (with optional full pin tables), or UI selection |
+| `cadence_list_instances` | Both | Read-only | Discover all running Capture & Allegro bridge instances with live ping latency, bridge drift warnings, and open design paths |
+| `capture_inspect` | OrCAD Capture | Read-only | Inspect open designs (`rootSchematic`), pages (`isMetric`, `isRoot`), page summary, parts (with `DboSchematicNet` pin tables), selection, effective properties (`editable`/`readOnly`), Make Root off-page audit, or BOM |
+| `capture_locate` | OrCAD Capture | Read-only | Jump to schematic page and select/zoom to a component (`ref`/`object_id`, O(1) fast path) or select off-page connectors by net name |
+| `capture_batch_edit` | OrCAD Capture | Read/Write | Safe high-precision edits: batch update/delete editable part properties, NC/DNP marking (with `COLOR0`-pink fix), `.olb` placement (with stale lib cache eviction), or switch active open `.DSN` |
 | `capture_eval_tcl` | OrCAD Capture | Read/Write | Execute arbitrary UTF-8 Tcl/DBO code in Capture's main thread and return result + `::BoomFlowMCP::emit` log + full `::errorInfo` |
-| `capture_run_script` | OrCAD Capture | Read/Write | Execute a local `.tcl` file via `source -encoding utf-8` |
+| `capture_run_script` | OrCAD Capture | Read/Write | Execute a local `.tcl` file via `source -encoding utf-8` (with SPB 16.6 Tcl 8.4 safe fallback) |
 | `capture_backup_design` | OrCAD Capture | Read-only | Create a timestamped backup copy of the open `.DSN` file on disk before modifying |
 | `capture_save_design` | OrCAD Capture | Read/Write | Explicitly run `SavePage` + `DboSession_SaveDesign` and verify `remainingModifiedPages == 0` |
-| `allegro_inspect` | Allegro PCB | Read-only | Inspect board metadata, etch layers, components, nets, selection, or DRC markers |
+| `allegro_inspect` | Allegro PCB | Read-only | Inspect board metadata, etch layers, components (with `xy`/`rot`/`mirror`), nets, selection, DRC markers, stackup cross-section (`axlGetXSection`), DFM preflight (outline/dynamic shapes/ratsnest/HDI via spans), library paths, or live ENV shortcuts |
+| `allegro_locate` | Allegro PCB | Read-only | Cross-probe in Allegro: highlight & zoom to component(s) (`refdes`), highlight & zoom to a `net`, or `clear` temporary highlights |
+| `allegro_board_ops` | Allegro PCB | Read/Write | Zero-dialog board utilities: instant `mil`/`mm` grid switch (`quick_grid`), 6 calibrated 192-color themes + restore (`color_preset`), library path management (`lib_paths`), live `funckey`/`alias` hot-apply (`env_shortcuts`), and batch `.dra` export (`export_symbols`) |
 | `allegro_eval_skill` | Allegro PCB | Read/Write | Execute single-line or multi-line SKILL scripts (auto-staged for large code & large return payloads) |
 | `allegro_load_script` | Allegro PCB | Read/Write | Load and execute a local `.il` SKILL file |
 | `allegro_backup_board` | Allegro PCB | Read-only | Create a timestamped backup copy of the open `.brd` file on disk |
@@ -222,6 +226,13 @@ Because executing Tcl/DBO or SKILL allows full automation inside your CAD sessio
 For easy discovery by developers and AI search engines, add these topics to your GitHub repository:
 
 `mcp` `mcp-server` `model-context-protocol` `cadence` `orcad` `orcad-capture` `allegro` `allegro-pcb` `eda` `pcb-design` `schematic` `tcl` `skill` `hardware-engineering` `ai-agent`
+
+---
+
+## BoomFlow Ecosystem
+
+- **`boomflow-cadence-mcp`** *(this repository)*: Ultra-lightweight (~5 MB) zero-dependency standalone MCP server for AI agents working directly inside OrCAD Capture & Allegro PCB Editor.
+- **[BoomFlow Desktop](https://github.com/boooomkoko/BoomFlow)**: Full 21-tool desktop EDA workbench (Tauri v2 + Rust) featuring Gerber V2 & Fab Drawing PDF engine, LCSC one-click component library creator + STEP logo cleaner, local Footprint Hub, Interactive HTML BOM (iBOM), PCB Full-Layer Diff, Vector Silkscreen, and Excel-like Capture Property Manager & `.xlsx` BOM. Both tools use isolated namespaces (`bfmcp_*` vs `boomflow_*`) and work side by side without conflicts.
 
 ---
 

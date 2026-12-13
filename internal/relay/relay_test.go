@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/HappyZK/boomflow-cadence-mcp/internal/protocol"
+	"github.com/boooomkoko/boomflow-cadence-mcp/internal/protocol"
 )
 
 func TestRelayHandshakeEvalMultiLineAndNotify(t *testing.T) {
@@ -132,4 +132,97 @@ func TestRelayHandshakeEvalMultiLineAndNotify(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatalf("relay did not exit on stdin EOF")
 	}
+}
+
+func TestRelayShutdownEventAndOpsSkillBuilders(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("BOOMFLOW_CADENCE_MCP_HOME", home)
+
+	// Verify all new inspect scopes generate valid non-empty SKILL
+	for _, scope := range []string{"board", "layers", "components", "nets", "selection", "drc", "stackup", "dfm", "paths", "shortcuts"} {
+		code, err := buildAllegroInspectSkill(scope, 50)
+		if err != nil || strings.TrimSpace(code) == "" {
+			t.Fatalf("buildAllegroInspectSkill(%q) failed: err=%v", scope, err)
+		}
+	}
+	if _, err := buildAllegroInspectSkill("invalid_scope", 50); err == nil {
+		t.Fatalf("expected error for invalid inspect scope")
+	}
+
+	// Verify locate SKILL builders
+	for _, tc := range []struct {
+		action, ref, net string
+		wantSub          string
+	}{
+		{"refdes", "U1,R2", "", `axlDBFindByName('refdes`},
+		{"net", "", "GND", `axlDBFindByName('net "GND")`},
+		{"clear", "", "", `axlDehighlightObject`},
+	} {
+		code, err := buildAllegroLocateSkill(tc.action, tc.ref, tc.net, true)
+		if err != nil || !strings.Contains(code, tc.wantSub) {
+			t.Fatalf("buildAllegroLocateSkill(%q) unexpected: err=%v code=%s", tc.action, err, code)
+		}
+	}
+
+	// Verify board_ops SKILL builders
+	if code, err := buildAllegroBoardOpSkill(AllegroBoardOpParams{Action: "quick_grid", GridValue: 5, GridUnit: "mil"}); err != nil || !strings.Contains(code, "axlDBGridSet") {
+		t.Fatalf("quick_grid builder failed: err=%v", err)
+	}
+	if code, err := buildAllegroBoardOpSkill(AllegroBoardOpParams{Action: "color_preset", Preset: "altium"}); err != nil || !strings.Contains(code, "axlVisibleUpdate") {
+		t.Fatalf("color_preset builder failed: err=%v", err)
+	}
+	if code, err := buildAllegroBoardOpSkill(AllegroBoardOpParams{Action: "lib_paths", PathAction: "add", Paths: []string{`D:\My Lib\psm`}, PersistEnv: true}); err != nil || !strings.Contains(code, "axlSetVariableFile") {
+		t.Fatalf("lib_paths builder failed: err=%v", err)
+	}
+	if code, err := buildAllegroBoardOpSkill(AllegroBoardOpParams{Action: "env_shortcuts", ShortcutAction: "set_funckey", ShortcutKey: "w", ShortcutCmd: "add connect"}); err != nil || !strings.Contains(code, "axlSetFunckey") {
+		t.Fatalf("env_shortcuts builder failed: err=%v", err)
+	}
+	if code, err := buildAllegroBoardOpSkill(AllegroBoardOpParams{Action: "export_symbols", OutputDir: `D:\out\syms`}); err != nil || !strings.Contains(code, "axlDBExportSymbol") {
+		t.Fatalf("export_symbols builder failed: err=%v", err)
+	}
+
+	// Verify explicit SHUTDOWN & EVENT: handling and custom BridgeVersion
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	r := New(Options{
+		App:            "allegro",
+		DesignPath:     "TEST.brd",
+		CadenceVersion: "17.4",
+		BridgeVersion:  "0.2.9",
+		PortStart:      28380,
+		PortEnd:        28395,
+		In:             inR,
+		Out:            outW,
+		ErrOut:         io.Discard,
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- r.Run(ctx) }()
+
+	sc := bufio.NewScanner(outR)
+	if !sc.Scan() || !strings.HasPrefix(sc.Text(), "READY:") {
+		t.Fatalf("expected READY line")
+	}
+	// Send EVENT: line and verify bridge remains alive with reported BridgeVersion
+	_, _ = io.WriteString(inW, "EVENT:design.changed:{\"design\":\"TEST.brd\"}\n")
+	inst, err := protocol.ResolveInstance(ctx, "allegro", "")
+	if err != nil {
+		t.Fatalf("ResolveInstance failed: %v", err)
+	}
+	if inst.BridgeVersion != "0.2.9" {
+		t.Fatalf("expected BridgeVersion 0.2.9, got %q", inst.BridgeVersion)
+	}
+
+	// Send SHUTDOWN and expect clean exit even while stdin remains open
+	_, _ = io.WriteString(inW, "SHUTDOWN\n")
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("relay exited with error on SHUTDOWN: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatalf("relay did not exit on SHUTDOWN")
+	}
+	_ = inW.Close()
 }

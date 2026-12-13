@@ -13,11 +13,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/HappyZK/boomflow-cadence-mcp/internal/installer"
-	"github.com/HappyZK/boomflow-cadence-mcp/internal/mcp"
-	"github.com/HappyZK/boomflow-cadence-mcp/internal/protocol"
-	"github.com/HappyZK/boomflow-cadence-mcp/internal/relay"
-	"github.com/HappyZK/boomflow-cadence-mcp/internal/updater"
+	"github.com/boooomkoko/boomflow-cadence-mcp/internal/installer"
+	"github.com/boooomkoko/boomflow-cadence-mcp/internal/mcp"
+	"github.com/boooomkoko/boomflow-cadence-mcp/internal/protocol"
+	"github.com/boooomkoko/boomflow-cadence-mcp/internal/relay"
+	"github.com/boooomkoko/boomflow-cadence-mcp/internal/updater"
 )
 
 func main() {
@@ -97,6 +97,7 @@ func runRelay(args []string) {
 	app := fs.String("app", "allegro", "EDA application name")
 	design := fs.String("design", "unnamed.brd", "Initial open design path")
 	cadVer := fs.String("cadence-version", "", "Cadence version string")
+	bridgeVer := fs.String("bridge-version", protocol.Version, "Allegro SKILL bridge script version")
 	portStart := fs.Int("port-start", 18350, "Start of local loopback port pool")
 	portEnd := fs.Int("port-end", 18369, "End of local loopback port pool")
 	_ = fs.Parse(args)
@@ -108,6 +109,7 @@ func runRelay(args []string) {
 		App:            *app,
 		DesignPath:     *design,
 		CadenceVersion: *cadVer,
+		BridgeVersion:  *bridgeVer,
 		PortStart:      *portStart,
 		PortEnd:        *portEnd,
 		In:             os.Stdin,
@@ -135,6 +137,20 @@ func runInstall(args []string) {
 	fmt.Printf("  Binary        : %s\n", res.BinaryPath)
 	fmt.Printf("  Capture bridge: %s\n", res.CaptureBridge)
 	fmt.Printf("  Allegro bridge: %s\n", res.AllegroBridge)
+
+	if len(res.Installations) > 0 {
+		fmt.Println("\nDetected Cadence SPB / OrCAD installation(s):")
+		for _, inst := range res.Installations {
+			tags := ""
+			if inst.IsSystemDefault {
+				tags += " [CDSROOT]"
+			}
+			if inst.IsLegacy166 {
+				tags += " [SPB 16.6 / Tcl 8.4]"
+			}
+			fmt.Printf("  - %s: %s%s\n", inst.Version, inst.Root, tags)
+		}
+	}
 
 	if len(res.CaptureAutoLoads) > 0 {
 		fmt.Println("\nInstalled OrCAD Capture autoload hook(s):")
@@ -224,19 +240,46 @@ func runDoctor() {
 	fmt.Printf("Bridges dir  : %s\n", protocol.BridgesDir())
 
 	env := installer.Detect()
+	fmt.Println("\nDetected Cadence SPB / OrCAD installations:")
+	if len(env.Installations) == 0 {
+		fmt.Println("  (none detected via Registry / Env / PATH / C:-H:)")
+	}
+	for _, inst := range env.Installations {
+		tags := ""
+		if inst.IsSystemDefault {
+			tags += " [CDSROOT]"
+		}
+		if inst.IsLegacy166 {
+			tags += " [16.6 / Tcl 8.4]"
+		}
+		fmt.Printf("  - %s: %s (allegro=%v, capture=%v)%s\n",
+			inst.Version, inst.Root, inst.AllegroExe != "", inst.CaptureExe != "", tags)
+	}
 	fmt.Println("\nDetected Cadence directories:")
 	fmt.Printf("  Capture user capAutoLoad : %v\n", env.CaptureUserAutoLoadDirs)
 	fmt.Printf("  Capture SPB capAutoLoad  : %v\n", env.CaptureSysAutoLoadDirs)
 	fmt.Printf("  Allegro pcbenv           : %v\n", env.AllegroPcbEnvDirs)
+	if len(env.AllegroSysIlInitPaths) > 0 {
+		fmt.Printf("  Allegro system ilinit    : %v\n", env.AllegroSysIlInitPaths)
+	}
+
+	hookStatus := installer.CheckStatus(env)
+	fmt.Printf("\nBridge hook status: Capture configured=%d, Allegro configured=%d\n",
+		len(hookStatus.CaptureConfigured), len(hookStatus.AllegroConfigured))
 
 	instances, _ := protocol.ListInstances(context.Background(), "", true, false)
 	fmt.Printf("\nLive bridge instances: %d\n", len(instances))
 	for _, inst := range instances {
 		fmt.Printf("  - [%s] %s:%d pid=%d bridge=v%s latency=%dms designs=%v\n",
 			inst.App, inst.Host, inst.Port, inst.PID, inst.BridgeVersion, inst.LatencyMs, inst.Designs)
-		if strings.EqualFold(inst.App, "capture") && inst.BridgeVersion != "" && updater.CompareVersions(protocol.Version, inst.BridgeVersion) > 0 {
-			fmt.Printf("    ! Capture bridge v%s is older than binary v%s — run 'boomflow-cadence-mcp install' and re-source capture_mcp_bridge.tcl\n",
-				inst.BridgeVersion, protocol.Version)
+		if inst.BridgeVersion != "" && updater.CompareVersions(protocol.Version, inst.BridgeVersion) > 0 {
+			if strings.EqualFold(inst.App, "capture") {
+				fmt.Printf("    ! Capture bridge v%s is older than binary v%s -- run 'boomflow-cadence-mcp install' and re-source capture_mcp_bridge.tcl\n",
+					inst.BridgeVersion, protocol.Version)
+			} else if strings.EqualFold(inst.App, "allegro") {
+				fmt.Printf("    ! Allegro bridge v%s is older than binary v%s -- run 'boomflow-cadence-mcp install' and run 'bfmcp_restart' (or reload allegro_mcp_bridge.il)\n",
+					inst.BridgeVersion, protocol.Version)
+			}
 		}
 	}
 

@@ -14,15 +14,15 @@
 ## 核心特性
 
 - **零外部运行时依赖**：纯 Go 标准库编译为单个 `boomflow-cadence-mcp.exe`——**不需要安装 Node.js、不需要安装 Python、不需要配环境变量**，下载即用，专为硬件工程师 Windows 工作站设计。
-- **OrCAD Capture 纯 Tcl 通用桥接**：直接运行在 Capture 内置 Tcl 8.6 中（`capAutoLoad` 自动加载），支持 UTF-8 Base64 传输（彻底解决中文 Windows 下 GBK 乱码问题），内置 `SavePage` + `DboSession_SaveDesign` 强校验保存。
-- **Allegro PCB 通用 SKILL 桥接 + 内置 Go 中继**：通过 `ipcBeginProcess` 启动同一个 `boomflow-cadence-mcp.exe relay`，完全取代 Node.js 中继进程；多行 SKILL 脚本与大体积返回值自动走临时文件通道，避免 IPC 截断和换行错帧，并内置 UI 定时器队列与防死锁复位机制。
-- **多实例自动发现**：同时打开多个 OrCAD Capture 或 Allegro 窗口时自动分配空闲本地端口（Capture `18330–18349`、Allegro `18350–18369`），并在 `%LOCALAPPDATA%\boomflow-cadence-mcp\instances\` 注册，无需手写端口号。
+- **OrCAD Capture 纯 Tcl 通用桥接（全面支持 SPB 16.6 – 24.1+）**：同时原生兼容 Capture 16.6（内置零开销 Tcl 8.4 兼容层与纯 Tcl Base64 回退）和 Capture 17.2–24.1+（Tcl 8.6）；支持 UTF-8 Base64 传输、Make Root 工程作用域、O(1) 跨页定位、安全属性/NC/`.olb` 批处理，以及 `SavePage` + `DboSession_SaveDesign` 强校验保存。
+- **Allegro PCB 加固 SKILL 桥接 + 内置 Go 中继**：同步 BoomFlow 工业级桥接加固——`500ms` 延迟拉起（避免加载大板阻塞 `cdsServIpc` 握手）、`12s` READY 看门狗、`cdsServIpc` 握手超时自动恢复、指数退避重试、过期 `cid` 隔离、O(1) 有界 `tconc` 队列与 `bfmcp_ensure_loaded` 热重载。
+- **SPB 多版本自动发现与多实例连接**：通过 Windows 注册表、环境变量、`PATH` 与 `C:`–`H:` 盘自动探测本机全部 Cadence SPB / OrCAD 版本（`16.6–25.1+`）；同时打开多个 Capture/Allegro 窗口时自动分配本地回环端口（Capture `18330–18349`、Allegro `18350–18369`）。
 - **默认安全加固**：
   - 仅监听 `127.0.0.1` 本地回环，绝不暴露到局域网。
   - 每次启动随机生成 256-bit 会话密钥（**无任何硬编码密钥**），采用 Challenge + HMAC-SHA256 双向校验。
   - 支持 `--readonly` 只读审计模式，以及修改前一键时间戳备份 `.DSN` / `.brd`。
-- **内置 OTA 版本提醒与一键安全自更新**：后台异步检测新版本（24 小时本地缓存、绕开 GitHub API 限流、离线/内网静默跳过），在 `cadence_list_instances` 与 `doctor` 中提示新版及桥接版本漂移；运行 `boomflow-cadence-mcp.exe update` 即可完成 **SHA-256 强校验**、Windows 运行中 `.exe` 无锁替换与 Capture 桥接热重载。
-- **内置 Cadence 避坑知识库（MCP Resources）**：随二进制内置 OrCAD Capture DBO/UI 连线与 Allegro SKILL 实战手册（含 `NULL` 句柄防闪退、公制/英制坐标换算、`PlaceWire`/`PlaceOffPage` 锚点偏移、高亮审阅框、`DboSchematicNet` 连通性校验与 `SavePage` 强保存），让 AI 首次编写复杂脚本就能避开常见坑。
+- **内置 OTA 版本提醒与多源回退自更新**：后台异步检测新版本（24 小时本地缓存、绕开 GitHub API 限流、离线/内网静默跳过），在 `cadence_list_instances` 与 `doctor` 中同时检测 Capture 与 Allegro 桥接版本漂移；支持通过 `BOOMFLOW_MCP_RELEASE_BASE_URL` 配置镜像并自动回退至 GitHub Releases，运行 `boomflow-cadence-mcp.exe update` 一键完成 **SHA-256 强校验**、Windows 运行中 `.exe` 无锁替换与 Capture 热重载。
+- **内置 Cadence 避坑知识库（MCP Resources）**：随二进制内置同步自 BoomFlow 实战经验的 OrCAD Capture DBO 与 Allegro SKILL 工程手册（含 `NULL` 防闪退、`COLOR0` 变粉与默认色 `48`、`RemoveLib` 清缓存、4 参有效属性迭代、`ads_sdart` 防污染、`axlOpenDesignForBatch("wfl")`、`axlPathSegGet` 17.2 缺陷、`axlUIAppMode` 保护等）。
 
 ---
 
@@ -36,7 +36,7 @@
 │  boomflow-cadence-mcp.exe（单个 Go 静态可执行文件，零依赖）        │
 │  • 自动发现本机运行中的 Capture / Allegro 实例                     │
 │  • 每次启动随机 256-bit Token + HMAC-SHA256 鉴权                   │
-│  • 11 个 MCP 工具 + 3 份内置知识库 + 2 个安全工作流 Prompt         │
+│  • 15 个 MCP 工具 + 3 份内置知识库 + 2 个安全工作流 Prompt         │
 │  • 支持 --readonly 只读模式与修改前自动备份                        │
 └───────────────┬──────────────────────────────────┬─────────────────┘
                 │ 127.0.0.1:18330-18349            │ 127.0.0.1:18350-18369
@@ -63,7 +63,7 @@
 - **直接下载**：前往 [GitHub Releases](../../releases) 下载 `boomflow-cadence-mcp-windows-amd64.exe`（重命名为 `boomflow-cadence-mcp.exe`）。
 - **源码编译**（Go 1.24+，零第三方依赖）：
   ```powershell
-  git clone https://github.com/HappyZK/boomflow-cadence-mcp.git
+  git clone https://github.com/boooomkoko/boomflow-cadence-mcp.git
   cd boomflow-cadence-mcp
   go build -trimpath -ldflags "-s -w" -o bin/boomflow-cadence-mcp.exe ./cmd/boomflow-cadence-mcp
   ```
@@ -99,7 +99,7 @@
 
 > **内网/镜像配置**：
 > - 设置环境变量 `BOOMFLOW_MCP_NO_UPDATE_CHECK=1` 可完全关闭自动更新检测。
-> - 设置环境变量 `BOOMFLOW_MCP_RELEASE_BASE_URL` 可指定自定义 GitHub 镜像或代理前缀。
+> - 设置环境变量 `BOOMFLOW_MCP_RELEASE_BASE_URL` 可指定自定义镜像/代理（支持逗号分隔多源），主源异常时自动回退至官方 GitHub Releases（设置 `BOOMFLOW_MCP_FALLBACK_RELEASE_BASE_URL=none` 可关闭回退）。
 
 ### 3. 配置 MCP 客户端
 
@@ -120,21 +120,32 @@
 
 ---
 
-## MCP 工具列表
+## MCP 工具列表（15 个）
 
 | 工具名称 | 适用软件 | 权限 | 说明 |
 | :--- | :--- | :--- | :--- |
-| `cadence_list_instances` | Capture / Allegro | 只读 | 自动发现本机所有运行中的桥接实例、延迟与打开的设计路径 |
-| `capture_inspect` | OrCAD Capture | 只读 | 查询打开的设计、页列表、页摘要、器件与完整引脚/网络、当前选中对象 |
+| `cadence_list_instances` | Capture / Allegro | 只读 | 自动发现本机所有运行中的桥接实例、延迟、双端桥接漂移告警与打开的设计路径 |
+| `capture_inspect` | OrCAD Capture | 只读 | 查询打开的设计（含 Make Root）、页列表（`isMetric`/`isRoot`）、页摘要、器件与引脚/网络、选区、有效属性（精确只读标记）、Make Root 跨页审计与结构化 BOM |
+| `capture_locate` | OrCAD Capture | 只读 | O(1) 跨页定位并缩放至指定器件（`ref`/`object_id`），或按网络名选中跨页连接符 |
+| `capture_batch_edit` | OrCAD Capture | 读写 | 高精度安全批处理：批量修改/删除可编辑属性、NC 空贴标记（修复 `COLOR0` 变粉）、清缓存从 `.olb` 放置器件、切换活动 `.DSN` |
 | `capture_eval_tcl` | OrCAD Capture | 读写 | 在 Capture 主线程执行任意 UTF-8 Tcl/DBO 代码并返回结果与完整错误栈 |
-| `capture_run_script` | OrCAD Capture | 读写 | 以 `source -encoding utf-8` 执行本地 `.tcl` 文件 |
+| `capture_run_script` | OrCAD Capture | 读写 | 执行本地 `.tcl` 文件（Tcl 8.5+ 强制 UTF-8，SPB 16.6 Tcl 8.4 自动回退） |
 | `capture_backup_design` | OrCAD Capture | 只读 | 修改前对磁盘上的 `.DSN` 创建带时间戳的备份 |
 | `capture_save_design` | OrCAD Capture | 读写 | 先对修改页执行 `SavePage` 再执行 `DboSession_SaveDesign` 并校验未保存页数为 0 |
-| `allegro_inspect` | Allegro PCB | 只读 | 查询板级信息、叠层、器件、网络、当前选中对象、DRC 列表 |
+| `allegro_inspect` | Allegro PCB | 只读 | 查询板级信息、叠层、器件（含坐标/旋转/镜像）、网络、选区、DRC、完整叠层剖面（`stackup`）、DFM 预检（`dfm`：板框/过期铜皮/飞线/HDI 过孔跨度）、库路径（`paths`）与实时快捷键（`shortcuts`） |
+| `allegro_locate` | Allegro PCB | 只读 | Allegro 交叉定位：高亮并缩放至器件（支持逗号分隔多位号）或指定网络，以及清除临时高亮 |
+| `allegro_board_ops` | Allegro PCB | 读写 | 高频免弹窗板级操作：`mil`/`mm` 瞬切网格（`quick_grid`）、6 套校准配色主题与还原（`color_preset`）、库路径管理与失效清理（`lib_paths`）、免重启快捷键热生效（`env_shortcuts`）、批量导出 `.dra` 封装（`export_symbols`） |
 | `allegro_eval_skill` | Allegro PCB | 读写 | 执行单行或多行 SKILL 代码（自动处理大脚本与多行返回值） |
 | `allegro_load_script` | Allegro PCB | 读写 | 加载执行本地 `.il` SKILL 脚本文件 |
 | `allegro_backup_board` | Allegro PCB | 只读 | 修改前对磁盘上的 `.brd` 创建带时间戳的备份 |
 | `allegro_save_board` | Allegro PCB | 读写 | 调用 `axlSaveDesign` 保存当前 PCB 设计 |
+
+---
+
+## BoomFlow 生态分工
+
+- **`boomflow-cadence-mcp`**（本仓库）：约 5 MB 零依赖独立单文件 MCP 服务，适合希望极简部署、通过 AI 直接读写和控制 OrCAD Capture / Allegro 的工程师。
+- **[BoomFlow Desktop](https://github.com/boooomkoko/BoomFlow)**：面向日常可视化操作的 21 项全功能 EDA 桌面工作台（含 Gerber V2 与大厂级制板工艺图 PDF、立创商城一键建库与 STEP 去 Logo、本地封装库工作台、交互式位号图 iBOM、PCB 全层对比、真矢量丝印、类 Excel 属性管理与 `.xlsx` BOM）。两者采用隔离命名空间（`bfmcp_*` vs `boomflow_*`），可同时安装互不冲突。
 
 ---
 

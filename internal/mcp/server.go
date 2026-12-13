@@ -9,12 +9,12 @@ import (
 	"io"
 	"strings"
 
-	"github.com/HappyZK/boomflow-cadence-mcp/internal/updater"
+	"github.com/boooomkoko/boomflow-cadence-mcp/internal/updater"
 )
 
 const (
 	ServerName       = "boomflow-cadence-mcp"
-	ServerVersion    = "0.2.0"
+	ServerVersion    = "0.3.0"
 	DefaultMCPProto  = "2025-03-26"
 	FallbackMCPProto = "2024-11-05"
 )
@@ -131,7 +131,7 @@ func (s *Server) handleMessage(ctx context.Context, raw []byte) *rpcResponse {
 					"name":    ServerName,
 					"version": ServerVersion,
 				},
-				"instructions": "Universal MCP bridge for Cadence OrCAD Capture (Tcl/DBO) and Allegro PCB Editor (SKILL). Always call cadence_list_instances first, inspect before editing, back up .DSN/.brd files before modifying, and use capture_save_design / allegro_save_board to verify clean saves. Read cadence://docs/capture-dbo-guide or cadence://docs/allegro-skill-guide before writing non-trivial scripts. CRITICAL for OrCAD Capture: never pass \"NULL\" handles into DBO constructors (causes an immediate C++ crash that Tcl catch cannot intercept), and prefer native UI commands (OPage, PlaceWire, PlaceOffPage, PlaceRectangle) with GetIsMetric-aware coordinates (inches=dbo/100.0, metric mm=dbo*0.254) over raw DBO wire/off-page constructors. If cadence_list_instances reports updateAvailable or an outdated Capture bridge warning, mention it briefly so the user can run 'boomflow-cadence-mcp update'.",
+				"instructions": "Universal MCP bridge for Cadence OrCAD Capture (SPB 16.6-24.1+, Tcl/DBO) and Allegro PCB Editor (SPB 16.6-24.1+, SKILL). Always call cadence_list_instances first, inspect before editing, back up .DSN/.brd files before modifying, and use capture_save_design / allegro_save_board to verify clean saves. Read cadence://docs/capture-dbo-guide or cadence://docs/allegro-skill-guide before writing non-trivial scripts. Prefer built-in high-precision tools (capture_inspect[properties/offpage_audit/bom], capture_locate, capture_batch_edit, allegro_inspect[stackup/dfm/paths/shortcuts], allegro_locate, allegro_board_ops) before writing raw Tcl/SKILL. CRITICAL for OrCAD Capture: never pass \"NULL\" handles into DBO constructors (uncatchable C++ crash), never restore part color to 0 (COLOR0 is Pink; use 48 = DboValue_DEFAULT_OBJECT_COLOR), and use GetIsMetric-aware coordinates for UI placement. CRITICAL for Allegro: pass ?noLogview t ?silent t to axlRunBatchDBProgram, guard ads_sdart in pcbenv/env for batch exports, and check axlDBGetDesignUnits(). If cadence_list_instances reports updateAvailable or a bridge drift warning, mention it briefly so the user can run 'boomflow-cadence-mcp update'.",
 			},
 		}
 

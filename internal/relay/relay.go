@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/HappyZK/boomflow-cadence-mcp/internal/protocol"
+	"github.com/boooomkoko/boomflow-cadence-mcp/internal/protocol"
 )
 
 // Options configures the Allegro IPC<->TCP relay process.
@@ -23,6 +23,7 @@ type Options struct {
 	App            string
 	DesignPath     string
 	CadenceVersion string
+	BridgeVersion  string
 	PortStart      int
 	PortEnd        int
 	In             io.Reader
@@ -67,6 +68,9 @@ type Relay struct {
 func New(opts Options) *Relay {
 	if opts.App == "" {
 		opts.App = "allegro"
+	}
+	if strings.TrimSpace(opts.BridgeVersion) == "" {
+		opts.BridgeVersion = protocol.Version
 	}
 	if opts.PortStart <= 0 {
 		opts.PortStart = 18350
@@ -199,7 +203,7 @@ func (r *Relay) writeRegistry() error {
 		InstanceID:      r.instanceID,
 		Token:           r.token,
 		Auth:            "hmac-sha256",
-		BridgeVersion:   protocol.Version,
+		BridgeVersion:   r.opts.BridgeVersion,
 		ProtocolVersion: protocol.ProtocolVersion,
 		CadenceVersion:  r.opts.CadenceVersion,
 		Designs:         designs,
@@ -312,6 +316,10 @@ func (r *Relay) handleCommand(ctx context.Context, req incomingRequest, timeout 
 		r.mu.Lock()
 		design := r.designPath
 		busy := r.active != nil
+		activeCmd := ""
+		if r.active != nil {
+			activeCmd = r.active.command
+		}
 		queued := len(r.queue)
 		r.mu.Unlock()
 		var designs []string
@@ -323,7 +331,7 @@ func (r *Relay) handleCommand(ctx context.Context, req incomingRequest, timeout 
 		resBytes, _ := json.Marshal(map[string]any{
 			"pong":            true,
 			"app":             r.opts.App,
-			"bridgeVersion":   protocol.Version,
+			"bridgeVersion":   r.opts.BridgeVersion,
 			"protocolVersion": protocol.ProtocolVersion,
 			"cadenceVersion":  r.opts.CadenceVersion,
 			"pid":             os.Getpid(),
@@ -331,6 +339,7 @@ func (r *Relay) handleCommand(ctx context.Context, req incomingRequest, timeout 
 			"instanceId":      r.instanceID,
 			"designs":         designs,
 			"busy":            busy,
+			"activeCommand":   activeCmd,
 			"queued":          queued,
 		})
 		return protocol.Response{ID: req.ID, Status: "OK", Result: resBytes}
@@ -375,6 +384,44 @@ func (r *Relay) handleCommand(ctx context.Context, req incomingRequest, timeout 
 			p.Limit = 200
 		}
 		code, err := buildAllegroInspectSkill(p.Scope, p.Limit)
+		if err != nil {
+			return protocol.Response{ID: req.ID, Status: "ERROR", Error: "INVALID_PARAMS", Message: err.Error()}
+		}
+		return r.forwardSkillEval(ctx, req.ID, code, timeout)
+
+	case "locate":
+		var p struct {
+			Action string `json:"action"`
+			RefDes string `json:"refdes"`
+			Net    string `json:"net"`
+			Zoom   *bool  `json:"zoom"`
+		}
+		_ = json.Unmarshal(req.Params, &p)
+		if p.Action == "" {
+			if p.Net != "" {
+				p.Action = "net"
+			} else if p.RefDes != "" {
+				p.Action = "refdes"
+			} else {
+				p.Action = "clear"
+			}
+		}
+		zoom := true
+		if p.Zoom != nil {
+			zoom = *p.Zoom
+		}
+		code, err := buildAllegroLocateSkill(p.Action, p.RefDes, p.Net, zoom)
+		if err != nil {
+			return protocol.Response{ID: req.ID, Status: "ERROR", Error: "INVALID_PARAMS", Message: err.Error()}
+		}
+		return r.forwardSkillEval(ctx, req.ID, code, timeout)
+
+	case "board_ops":
+		var p AllegroBoardOpParams
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return protocol.Response{ID: req.ID, Status: "ERROR", Error: "INVALID_PARAMS", Message: err.Error()}
+		}
+		code, err := buildAllegroBoardOpSkill(p)
 		if err != nil {
 			return protocol.Response{ID: req.ID, Status: "ERROR", Error: "INVALID_PARAMS", Message: err.Error()}
 		}
@@ -433,6 +480,11 @@ func (r *Relay) enqueueAndWait(ctx context.Context, reqID, cmd, wireMode, wireAr
 		r.mu.Unlock()
 		r.cleanupTemp(tempFile)
 		return protocol.Response{ID: reqID, Status: "ERROR", Error: "RELAY_CLOSED", Message: "Allegro relay is closed"}
+	}
+	if _, dup := r.pendingByID[reqID]; dup {
+		r.mu.Unlock()
+		r.cleanupTemp(tempFile)
+		return protocol.Response{ID: reqID, Status: "ERROR", Error: "DUPLICATE_REQUEST", Message: "Duplicate request id: " + reqID}
 	}
 	r.pendingByID[reqID] = p
 	r.queue = append(r.queue, p)
@@ -543,12 +595,22 @@ func (r *Relay) readStdinLoop(ctx context.Context) {
 		if line == "" {
 			continue
 		}
+		if line == "SHUTDOWN" {
+			return
+		}
+		if strings.HasPrefix(line, "EVENT:") {
+			// Reserved for future async bridge event forwarding; ignore cleanly on stdin.
+			continue
+		}
 		if strings.HasPrefix(line, "NOTIFY:design:") {
 			newDesign := strings.TrimSpace(strings.TrimPrefix(line, "NOTIFY:design:"))
 			r.mu.Lock()
+			changed := r.designPath != newDesign
 			r.designPath = newDesign
 			r.mu.Unlock()
-			_ = r.writeRegistry()
+			if changed {
+				_ = r.writeRegistry()
+			}
 			continue
 		}
 		if strings.HasPrefix(line, "RESPONSE:") {
@@ -601,78 +663,5 @@ func (r *Relay) resolveReply(reqID string, ok bool, payload string) {
 	select {
 	case r.dispatchSignal <- struct{}{}:
 	default:
-	}
-}
-
-func buildAllegroInspectSkill(scope string, limit int) (string, error) {
-	switch scope {
-	case "board":
-		return `let((d units ext layers comps nets drcs)
-d = axlDBGetDesign()
-units = axlDBGetDesignUnits()
-ext = axlDBGetExtents(d nil)
-layers = axlGetParam("paramLayerGroup:ETCH")->groupMembers
-comps = d->components
-nets = d->nets
-drcs = d->drcs
-sprintf(nil "design=%s\nunits=%L\nextents=%L\netchLayers=%d\ncomponents=%d\nnets=%d\ndrcs=%d"
-    or(axlCurrentDesign() "unnamed.brd") units ext length(layers) length(comps) length(nets) length(drcs))
-)`, nil
-	case "layers":
-		return `let((layers out)
-layers = axlGetParam("paramLayerGroup:ETCH")->groupMembers
-out = mapcar(lambda((l) sprintf(nil "%s" l)) layers)
-buildString(out "\n")
-)`, nil
-	case "components":
-		return fmt.Sprintf(`let((d comps out n)
-d = axlDBGetDesign()
-comps = d->components
-out = nil
-n = 0
-foreach(c comps
-    when(n < %d
-        out = cons(sprintf(nil "%%s | pkg=%%s | placed=%%L" or(c->name "") or(c->package "") (c->symbol != nil)) out)
-        n = n + 1
-    )
-)
-sprintf(nil "total=%%d shown=%%d\n%%s" length(comps) n buildString(reverse(out) "\n"))
-)`, limit), nil
-	case "nets":
-		return fmt.Sprintf(`let((d nets out n)
-d = axlDBGetDesign()
-nets = d->nets
-out = nil
-n = 0
-foreach(nt nets
-    when(n < %d
-        out = cons(sprintf(nil "%%s | pins=%%d" or(nt->name "") length(nt->branches)) out)
-        n = n + 1
-    )
-)
-sprintf(nil "total=%%d shown=%%d\n%%s" length(nets) n buildString(reverse(out) "\n"))
-)`, limit), nil
-	case "selection":
-		return `let((sel out)
-sel = axlGetSelSet()
-out = mapcar(lambda((o) sprintf(nil "type=%s name=%L xy=%L" or(o->objType "") o->name o->xy)) sel)
-sprintf(nil "count=%d\n%s" length(sel) buildString(out "\n"))
-)`, nil
-	case "drc":
-		return fmt.Sprintf(`let((d drcs out n)
-d = axlDBGetDesign()
-drcs = d->drcs
-out = nil
-n = 0
-foreach(e drcs
-    when(n < %d
-        out = cons(sprintf(nil "%%s | layer=%%L | xy=%%L" or(e->name "") e->layer e->xy) out)
-        n = n + 1
-    )
-)
-sprintf(nil "total=%%d shown=%%d\n%%s" length(drcs) n buildString(reverse(out) "\n"))
-)`, limit), nil
-	default:
-		return "", fmt.Errorf("unknown allegro inspect scope %q (supported: board, layers, components, nets, selection, drc)", scope)
 	}
 }

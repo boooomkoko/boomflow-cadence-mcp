@@ -2,6 +2,48 @@
 
 All notable changes to `boomflow-cadence-mcp` are documented in this file.
 
+## [v0.3.0] - 2026-12-13
+
+### Major Engineering Migration from Sibling Project BoomFlow (`v0.2.0` → `v0.3.10`)
+
+- **Cadence SPB 16.6 – 24.1+ Full Compatibility & Multi-Version Discovery**:
+  - **OrCAD Capture 16.6 (Tcl 8.4) zero-overhead support**: Added guarded `::BoomFlowMCP::lassign`, `::BoomFlowMCP::dict`, `nowMillis`, pure-Tcl RFC 4648 Base64 encoder/decoder fallback, and Tcl 8.4-safe `source` fallback in `capture_mcp_bridge.tcl` (zero overhead on Tcl 8.6; 100% pure ASCII).
+  - **Windows Registry & Multi-Drive SPB Discovery (`internal/installer`)**: Zero-dependency `syscall` registry lookup across `HKLM`/`WOW6432Node`/`HKCU` (`Cadence Design Systems`, `Cadence Switch Release`, `Uninstall`), expanded environment variables (`CDSROOT`/`CDSHOME`/`CONCEPT_INST_DIR`/`CHDL_LIB_INST_DIR`/`SIGRITY_EDA_DIR`/`CDS_INST_DIR`/`ALLEGRO_ROOT`/`PATH`), and drives `C:`–`H:` (`SPB_16.6`–`SPB_25.1`, `OrCAD_16.6*`).
+  - Enhanced `boomflow-cadence-mcp doctor` and `install` with full detected installation listings, hook configuration status, and bridge drift checks for **both** Capture and Allegro.
+- **Allegro Bridge & Relay Reliability Hardening (`allegro_mcp_bridge.il`, `internal/relay`)**:
+  - Deferred `500ms` startup via `axlUIWTimerAdd` so loading large `.brd` designs never starves `cdsServIpc` handshakes.
+  - Added `12s` READY watchdog, `cdsServIpc` stderr timeout detection (`connection timeout`/`rendezvous timeout`/`cannot launch server`), exponential backoff (`500ms` → `8000ms`, max 5 pre-ready retries), stale `cid` callback filtering, explicit `axlUIWTimerRemove` timer cleanup, bounded O(1) `tconc` queue (`max 64`), graceful `SHUTDOWN` handshake, `EVENT:` stdin tolerance, duplicate request ID guard, `--bridge-version` reporting, and `bfmcp_ensure_loaded` `mtime:size` script hot-reload.
+- **Expanded MCP Toolset (11 → 15 Tools) & High-Value Inspection Scopes**:
+  - **`capture_inspect`** upgraded with Make Root (`rootSchematic`/`isRoot`) metadata plus 3 new read-only scopes: `properties` (official 4-arg `DboEffectivePropsIter` with exact `editable`/`readOnly` flags), `offpage_audit` (Make Root scoped missing/orphan cross-page audit excluding Power/Ground globals), and `bom`.
+  - **`capture_locate`** *(new, read-only)*: O(1) `OPage` + `SelectObjectById` + Zoom navigation for parts and off-page nets.
+  - **`capture_batch_edit`** *(new, write-guarded)*: batch `update_properties` (with read-only protection & `DboTclHelper_sEvalPage`/`ZoomRedraw`), `nc_mark` (with the `COLOR0`-pink bug fix using `DboValue_DEFAULT_OBJECT_COLOR = 48`), `place_from_library` (evicting stale `.olb` cache via `DboSession::RemoveLib` with SPB 16.6–24.1 `PlaceNew`/`PlacePart` compatibility), and `set_active_design`.
+  - **`allegro_inspect`** upgraded with 4 new read-only scopes: `stackup` (`axlGetXSection`), `dfm` (outline, DRC, out-of-date dynamic shapes, ratsnest, unplaced parts, HDI via spans), `paths` (`axlGetVariableList`), and `shortcuts` (`axlGetFunckey`/`axlGetAlias`).
+  - **`allegro_locate`** *(new, read-only)*: cross-probe highlight & zoom to component(s) or nets, plus highlight clearing.
+  - **`allegro_board_ops`** *(new, write-guarded)*: zero-dialog `quick_grid` (`mil`/`mm` unit-aware), 6 calibrated 192-color `color_preset` themes + session restore, `lib_paths` (space auto-quoting, broken-path cleanup, session/ENV toggle), live `env_shortcuts` hot-apply, and batch `export_symbols`.
+- **Upgraded Embedded Cadence Engineering Guides (`cadence://docs/*`)**:
+  - Synced Capture DBO & Allegro SKILL guides with battle-tested pitfalls from BoomFlow (`COLOR0=Pink`/`48=Default`, `RemoveLib`, 4-arg `DboEffectivePropsIter`, Make Root, `ads_sdart` reload trap, `axlOpenDesignForBatch("wfl")`, `axlLoadSymbol`, `pad->figure` & `axlPathSegGet` 17.2 bug, `axlUIAppMode`, `axlStepSet` calibration, Qt `-nographic` dock corruption, `axlDBCloak`).
+- **Repository Migration & Multi-Source OTA Fallback**:
+  - Migrated module path, release base URL, and documentation from `HappyZK/boomflow-cadence-mcp` to `boooomkoko/boomflow-cadence-mcp`.
+  - Added multi-source mirror/fallback OTA support (`BOOMFLOW_MCP_RELEASE_BASE_URL` comma-separated list & `BOOMFLOW_MCP_FALLBACK_RELEASE_BASE_URL`, defaulting fallback to official GitHub Releases).
+
+### 中文更新说明
+
+- **全面兼容 Cadence SPB 16.6 – 24.1+ 与多版本智能发现**：
+  - **OrCAD Capture 16.6（Tcl 8.4）零开销兼容**：在 `capture_mcp_bridge.tcl` 中按需注入 `lassign`、`dict`、`nowMillis`、纯 Tcl Base64 回退与 Tcl 8.4 兼容 `source`（Tcl 8.6 零开销，全文件纯 ASCII）。
+  - **Windows 注册表 + 多盘符 SPB 多版本自动发现**：通过零外部依赖 `syscall` 扫描注册表（`Cadence Design Systems` / `Cadence Switch Release` / `Uninstall`）、全量环境变量、`PATH` 及 `C:`–`H:` 盘，自动识别 `SPB_16.6`–`SPB_25.1` 与 `OrCAD_16.6*`；`doctor` 与 `cadence_list_instances` 同时支持 Capture 与 Allegro 双端桥接版本漂移告警。
+- **Allegro 桥接与中继工业级可靠性加固**：
+  - 迁移 BoomFlow v0.3.10 抗阻塞启动方案：`500ms` 延迟拉起、`12s` READY 看门狗、`cdsServIpc` 握手超时 stderr 主动恢复、指数退避重试（`500ms→8000ms` 最多 5 次）、过期 `cid` 回调过滤、定时器显式释放、O(1) 有界 `tconc` 队列、优雅 `SHUTDOWN` 退出与 `bfmcp_ensure_loaded`（`mtime:size` 热重载）。
+- **MCP 工具链升级（11 → 15 个工具）与高价值查询扩展**：
+  - `capture_inspect` 补齐 Make Root 标识，新增 `properties`（官方 4 参精确只读属性）、`offpage_audit`（Make Root 跨页缺失/孤立审计，自动排除电源地全局符号）与 `bom`；新增 `capture_locate`（O(1) 跨页定位缩放）与 `capture_batch_edit`（属性批改、NC 标记修复变粉 Bug、清缓存 `.olb` 放置、切活动设计）。
+  - `allegro_inspect` 新增 `stackup`、`dfm`（板框/过期铜皮/飞线/HDI 钻孔跨度）、`paths` 与 `shortcuts`；新增 `allegro_locate`（器件/网络交叉定位高亮）与 `allegro_board_ops`（快速网格、6 套校准配色主题与还原、库路径管理、免重启快捷键热生效、批量导出封装）。
+- **内置工程避坑手册升级与仓库/OTA 迁移**：
+  - 全量沉淀 BoomFlow 实战避坑经验至 `capture-dbo-guide.md` 与 `allegro-skill-guide.md`；仓库地址与模块路径迁移至 `boooomkoko/boomflow-cadence-mcp`，OTA 升级支持自定义镜像与 GitHub Releases 自动回退。
+
+### Upgrade Notes / 升级提示
+
+- **Upgrading from `v0.2.0`**: Run `boomflow-cadence-mcp.exe update` (GitHub automatically redirects the legacy `HappyZK/boomflow-cadence-mcp` URL to `boooomkoko/boomflow-cadence-mcp`) to verify SHA-256, swap the binary, refresh embedded Capture/Allegro bridges, and hot-reload running OrCAD Capture instances. For already-open Allegro sessions, reload `allegro_mcp_bridge.il` (or restart Allegro) to activate the `v0.3.0` watchdog & deferred-startup bridge.
+- **从 `v0.2.0` 升级**：直接运行 `boomflow-cadence-mcp.exe update` 即可自动校验 SHA-256、替换二进制、刷新双端桥接脚本并热重载已运行的 OrCAD Capture（GitHub 会自动将旧仓地址重定向至 `boooomkoko/boomflow-cadence-mcp`）。已打开的 Allegro 窗口建议重新加载一次 `allegro_mcp_bridge.il` 或重启 Allegro，以启用 `v0.3.0` 的延迟启动与看门狗加固桥接。
+
 ## [v0.2.0] - 2026-12-02
 
 ### OTA Update Detection & Secure Self-Update (`boomflow-cadence-mcp update`)
