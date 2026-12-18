@@ -382,6 +382,7 @@ let((reqId mode payload cid ret valStr errMsg)
     payload = caddr(req)
     cid = bfmcp_state->RelayCid
     when(cid
+        errset(bfmcp_push_design_cb() nil)
         bfmcp_state->CurrentRequestId = reqId
         bfmcp_eval_result = nil
         cond(
@@ -492,6 +493,54 @@ let((cid designPath prev)
 )
 )
 
+procedure( bfmcp_design_save_check_cb(@optional window timerId elapsedTime)
+    when(boundp('bfmcp_state)
+        bfmcp_state->DesignTimerId = nil
+        bfmcp_push_design_cb()
+    )
+)
+
+; Cadence axlTriggerSet callbacks must strictly accept a single argument and return non-nil
+procedure( bfmcp_open_trigger(t_open)
+    errset(bfmcp_push_design_cb() nil)
+    t
+)
+
+procedure( bfmcp_save_trigger(t_save)
+let((oldName newName)
+    when(listp(t_save)
+        oldName = car(t_save)
+        newName = cadr(t_save)
+        when(stringp(newName) && newName != "" && !equal(oldName newName)
+            when(boundp('bfmcp_state) && bfmcp_fn_defined('axlUIWTimerAdd)
+                when(bfmcp_state->DesignTimerId && bfmcp_fn_defined('axlUIWTimerRemove)
+                    errset(axlUIWTimerRemove(bfmcp_state->DesignTimerId) nil)
+                )
+                bfmcp_state->DesignTimerId = car(errset(axlUIWTimerAdd(nil 200 t 'bfmcp_design_save_check_cb) nil))
+            )
+        )
+    )
+    t
+)
+)
+
+procedure( bfmcp_register_design_triggers()
+    unless(boundp('bfmcp_state)
+        defvar(bfmcp_state ncons(nil))
+    )
+    ; Remove any legacy 3s repeating timer left over from hot-reload so form DBIDs stay valid
+    when(bfmcp_state->DesignTimerId && bfmcp_fn_defined('axlUIWTimerRemove)
+        errset(axlUIWTimerRemove(bfmcp_state->DesignTimerId) nil)
+        bfmcp_state->DesignTimerId = nil
+    )
+    when(bfmcp_fn_defined('axlTriggerSet)
+        errset(axlTriggerSet('open 'bfmcp_open_trigger) nil)
+        errset(axlTriggerSet('save 'bfmcp_save_trigger) nil)
+        bfmcp_state->DesignTriggersRegistered = t
+    )
+    t
+)
+
 procedure( bfmcp_handle_stdout_line(line)
 let((tokens reqId mode payload port prevFailures)
     when(line && line != ""
@@ -512,11 +561,7 @@ let((tokens reqId mode payload port prevFailures)
                             bfmcp_log_always(">>BoomFlow Cadence MCP: Allegro bridge ready on 127.0.0.1:%d (v%s)\n" port bfmcp_bridge_version)
                         )
                         bfmcp_push_design_cb()
-                        when(bfmcp_fn_defined('axlUIWTimerAdd)
-                            unless(bfmcp_state->DesignTimerId
-                                bfmcp_state->DesignTimerId = axlUIWTimerAdd(nil 3000 nil 'bfmcp_push_design_cb)
-                            )
-                        )
+                        bfmcp_register_design_triggers()
                     )
                 )
             )
@@ -861,4 +906,5 @@ axlCmdRegister("bfmcp_restart" 'bfmcp_restart_cmd ?cmdType "general")
 axlCmdRegister("bfmcp_stop" 'bfmcp_stop ?cmdType "general")
 
 ; Defer cdsServIpc spawn until Allegro finishes loading the board & enters UI loop
+bfmcp_register_design_triggers()
 bfmcp_schedule_start()
