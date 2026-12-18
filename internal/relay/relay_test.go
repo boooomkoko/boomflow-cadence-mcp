@@ -174,8 +174,14 @@ func TestRelayShutdownEventAndOpsSkillBuilders(t *testing.T) {
 	if code, err := buildAllegroBoardOpSkill(AllegroBoardOpParams{Action: "lib_paths", PathAction: "add", Paths: []string{`D:\My Lib\psm`}, PersistEnv: true}); err != nil || !strings.Contains(code, "axlSetVariableFile") {
 		t.Fatalf("lib_paths builder failed: err=%v", err)
 	}
-	if code, err := buildAllegroBoardOpSkill(AllegroBoardOpParams{Action: "env_shortcuts", ShortcutAction: "set_funckey", ShortcutKey: "w", ShortcutCmd: "add connect"}); err != nil || !strings.Contains(code, "axlSetFunckey") {
-		t.Fatalf("env_shortcuts builder failed: err=%v", err)
+	if code, err := buildAllegroBoardOpSkill(AllegroBoardOpParams{Action: "env_shortcuts", ShortcutAction: "set_funckey", ShortcutKey: "w", ShortcutCmd: "add connect"}); err != nil || !strings.Contains(code, "axlSetFunckey") || !strings.Contains(code, "isFk = if(getd('axlGetFunckey)") {
+		t.Fatalf("env_shortcuts set_funckey builder failed: err=%v", err)
+	}
+	if code, err := buildAllegroBoardOpSkill(AllegroBoardOpParams{Action: "env_shortcuts", ShortcutAction: "set_alias", ShortcutKey: "w", ShortcutCmd: "add connect"}); err != nil || !strings.Contains(code, "when(!isFk && getd('axlIsProtectAlias)") {
+		t.Fatalf("env_shortcuts set_alias builder failed: err=%v", err)
+	}
+	if code, err := buildAllegroBoardOpSkill(AllegroBoardOpParams{Action: "env_shortcuts", ShortcutAction: "unset_funckey", ShortcutKey: "w"}); err != nil || !strings.Contains(code, "if(isFk then") {
+		t.Fatalf("env_shortcuts unset_funckey builder failed: err=%v", err)
 	}
 	if code, err := buildAllegroBoardOpSkill(AllegroBoardOpParams{Action: "export_symbols", OutputDir: `D:\out\syms`}); err != nil || !strings.Contains(code, "axlDBExportSymbol") {
 		t.Fatalf("export_symbols builder failed: err=%v", err)

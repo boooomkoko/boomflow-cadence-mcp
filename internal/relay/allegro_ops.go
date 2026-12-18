@@ -239,9 +239,8 @@ foreach(k fkNames
         fkTable[k] = t
         when(n < %d
             val = car(errset(axlGetFunckey(k) nil))
-            prot = if(getd('axlIsProtectAlias) then (car(errset(axlIsProtectAlias(k) nil)) != nil) else nil)
             when(stringp(val)
-                out = cons(sprintf(nil "  funckey %%L -> %%s%%s" k val if(prot then " [protected]" else "")) out)
+                out = cons(sprintf(nil "  funckey %%L -> %%s" k val) out)
                 n = n + 1
             )
         )
@@ -998,13 +997,14 @@ func buildEnvShortcutOpSkill(p AllegroBoardOpParams) (string, error) {
 		if strings.TrimSpace(p.ShortcutCmd) == "" {
 			return "", fmt.Errorf("shortcut_cmd is required for set_funckey")
 		}
-		return fmt.Sprintf(`let((k cmd ok)
+		return fmt.Sprintf(`let((k cmd ok isFk)
 k = "%s"
 cmd = "%s"
-when(getd('axlIsProtectAlias) && car(errset(axlIsProtectAlias(k) nil))
+isFk = if(getd('axlGetFunckey) then stringp(car(errset(axlGetFunckey(k) nil))) else nil)
+when(!isFk && getd('axlIsProtectAlias) && car(errset(axlIsProtectAlias(k) nil))
     error(sprintf(nil "Key '%%s' is protected in Allegro." k))
 )
-when(getd('axlSetAlias) errset(axlSetAlias(k nil) nil))
+when(!isFk && getd('axlSetAlias) errset(axlSetAlias(k nil) nil))
 unless(getd('axlSetFunckey) error("axlSetFunckey is unavailable."))
 ok = car(errset(axlSetFunckey(k cmd) nil))
 unless(ok error(sprintf(nil "Failed to set funckey '%%s'." k)))
@@ -1015,13 +1015,14 @@ sprintf(nil "ok=t action=set_funckey key=%%L cmd=%%s" k cmd)
 		if strings.TrimSpace(p.ShortcutCmd) == "" {
 			return "", fmt.Errorf("shortcut_cmd is required for set_alias")
 		}
-		return fmt.Sprintf(`let((k cmd ok)
+		return fmt.Sprintf(`let((k cmd ok isFk)
 k = "%s"
 cmd = "%s"
-when(getd('axlIsProtectAlias) && car(errset(axlIsProtectAlias(k) nil))
+isFk = if(getd('axlGetFunckey) then stringp(car(errset(axlGetFunckey(k) nil))) else nil)
+when(!isFk && getd('axlIsProtectAlias) && car(errset(axlIsProtectAlias(k) nil))
     error(sprintf(nil "Key '%%s' is protected in Allegro." k))
 )
-when(getd('axlSetFunckey) errset(axlSetFunckey(k nil) nil))
+when(isFk && getd('axlSetFunckey) errset(axlSetFunckey(k nil) nil))
 unless(getd('axlSetAlias) error("axlSetAlias is unavailable."))
 ok = car(errset(axlSetAlias(k cmd) nil))
 unless(ok error(sprintf(nil "Failed to set alias '%%s'." k)))
@@ -1029,13 +1030,17 @@ sprintf(nil "ok=t action=set_alias key=%%L cmd=%%s" k cmd)
 )`, escKey, escCmd), nil
 
 	case "unset_funckey", "unset_alias":
-		return fmt.Sprintf(`let((k)
+		return fmt.Sprintf(`let((k isFk)
 k = "%s"
-when(getd('axlIsProtectAlias) && car(errset(axlIsProtectAlias(k) nil))
+isFk = if(getd('axlGetFunckey) then stringp(car(errset(axlGetFunckey(k) nil))) else nil)
+when(!isFk && getd('axlIsProtectAlias) && car(errset(axlIsProtectAlias(k) nil))
     error(sprintf(nil "Key '%%s' is protected in Allegro." k))
 )
-when(getd('axlSetFunckey) errset(axlSetFunckey(k nil) nil))
-when(getd('axlSetAlias) errset(axlSetAlias(k nil) nil))
+if(isFk then
+    when(getd('axlSetFunckey) errset(axlSetFunckey(k nil) nil))
+else
+    when(getd('axlSetAlias) errset(axlSetAlias(k nil) nil))
+)
 sprintf(nil "ok=t action=%s key=%%L" k)
 )`, escKey, act), nil
 

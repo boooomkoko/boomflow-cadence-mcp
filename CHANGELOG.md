@@ -2,6 +2,32 @@
 
 All notable changes to `boomflow-cadence-mcp` are documented in this file.
 
+## [v0.3.1] - 2026-12-18
+
+### Cadence SPB 25.1 Compatibility & Allegro Bridge Fixes
+
+- **Allegro SKILL Bridge (`bridges/allegro_mcp_bridge.il`) — Fix `Identify DC Nets` DBID Invalidation (`dbid:removed`)**:
+  - Removed the repeating 3-second `axlUIWTimerAdd(nil 3000 nil 'bfmcp_push_design_cb)` design-polling timer (`DesignTimerId`). In Allegro SKILL, returning from a top-level timer callback invalidates cached database IDs held by open interactive SKILL forms (such as `Logic -> Identify DC Nets`'s `_idnForm->_Nets`, causing `Invalid database id argument - dbid:removed` when selecting nets or editing voltage).
+  - Replaced polling with native single-argument `axlTriggerSet('open 'bfmcp_open_trigger)` and `axlTriggerSet('save 'bfmcp_save_trigger)` triggers (scheduling a one-shot 200ms post-save refresh only on `Save As` rename), plus legacy timer cleanup on hot-reload/reconnect and opportunistic design-path refresh on incoming requests.
+- **Allegro Shortcut Tools (`internal/relay/allegro_ops.go`) — Fix SPB 25.1 `funckey` False Read-Only Protection**:
+  - In Cadence SPB 25.1, `axlIsProtectAlias(key)` returns `t` for all `funckey` bindings (internal guard against alias overwrite), even though `axlSetFunckey` modifies them normally.
+  - Updated `allegro_inspect` (`scope="shortcuts"`) to skip `axlIsProtectAlias` for `funckey` entries and only check read-only protection on true aliases.
+  - Updated `allegro_board_ops` (`action="env_shortcuts"`: `set_funckey` / `set_alias` / `unset_funckey` / `unset_alias`) to detect active funckeys via `axlGetFunckey`, avoiding false read-only rejection (including `funckey -> alias` switching) and suppressing spurious read-only alias warnings on `axlSetAlias(k nil)`.
+
+### 中文更新说明
+
+- **修复 Allegro 3 秒定时轮询导致 `Identify DC Nets` 弹窗 DBID 失效（`dbid:removed`）**：
+  - 移除 `bridges/allegro_mcp_bridge.il` 中每 3 秒重复触发的 `DesignTimerId` 定时器，避免顶层回调返回时清空 `Logic -> Identify DC Nets` 等交互式 SKILL 表单缓存的 DBID（导致点击网络/修改电压报 `Invalid database id argument - dbid:removed`）。
+  - 改用单参数 `axlTriggerSet('open / 'save)` 原生事件触发器推送设计路径变更（`Save As` 改名时通过一次性 200ms 延迟在落盘后复核），热重载/重连时自动回收旧版残留定时器，并在处理请求时顺带兜底刷新。
+- **修复 Cadence SPB 25.1 下快捷键工具将所有 `funckey` 误判为只读保护的问题**：
+  - 修复 `allegro_inspect`（`shortcuts`）对所有 `funckey` 误标 `[protected]` 的问题；
+  - 修复 `allegro_board_ops`（`env_shortcuts`）因 `axlIsProtectAlias` 在 SPB 25.1 对所有 `funckey` 返回 `t` 导致的设置/解绑/类型切换失败，改为通过 `axlGetFunckey` 区分运行时 `funckey` 与 `alias`，仅对非 `funckey` 执行只读预检与前置 `axlSetAlias(k nil)` 清理。
+
+### Upgrade Notes / 升级提示
+
+- **Upgrading from `v0.3.0`**: Run `boomflow-cadence-mcp.exe update` to update the binary and refresh the embedded bridge scripts, then reload `allegro_mcp_bridge.il` (or restart Allegro) to clear the legacy 3s repeating timer in any already-open Allegro session.
+- **从 `v0.3.0` 升级**：运行 `boomflow-cadence-mcp.exe update` 自动更新二进制并刷新内置桥接脚本；对于已打开的 Allegro 窗口，重新 `load` 一次 `allegro_mcp_bridge.il` 或重启 Allegro 即可立即清理旧版 3 秒定时器。
+
 ## [v0.3.0] - 2026-12-13
 
 ### Major Engineering Migration from Sibling Project BoomFlow (`v0.2.0` → `v0.3.10`)

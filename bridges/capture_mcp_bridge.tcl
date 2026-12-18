@@ -1,7 +1,7 @@
 # ==============================================================================
 # boomflow-cadence-mcp -- Universal OrCAD Capture Bridge (Pure Tcl, Zero Deps)
 # ==============================================================================
-# Version: 0.3.0
+# Version: 0.3.1
 # Compatible with OrCAD Capture CIS SPB 16.6 (Tcl 8.4) through 24.1+ (Tcl 8.6).
 #
 # Drop into OrCAD Capture's capAutoLoad folder, or load manually in Capture's
@@ -25,7 +25,7 @@
 # ==============================================================================
 
 namespace eval ::BoomFlowMCP {
-    variable version "0.3.0"
+    variable version "0.3.1"
     variable protocolVersion "1"
 
     # Tcl 8.4 compatibility layer (OrCAD Capture 16.6 embeds tcl84.dll).

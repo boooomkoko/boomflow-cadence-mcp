@@ -226,10 +226,16 @@ func TestVersionSyncAndEmbeddedKnowledgeAndBridgeSafety(t *testing.T) {
 		`tconc(`,
 		`SHUTDOWN\n`,
 		`--bridge-version`,
+		`bfmcp_register_design_triggers`,
+		`axlTriggerSet('open 'bfmcp_open_trigger)`,
+		`axlTriggerSet('save 'bfmcp_save_trigger)`,
 	} {
 		if !strings.Contains(assets.AllegroBridgeSKILL, want) {
 			t.Fatalf("AllegroBridgeSKILL missing expected hardening %q", want)
 		}
+	}
+	if strings.Contains(assets.AllegroBridgeSKILL, `axlUIWTimerAdd(nil 3000 nil`) {
+		t.Fatalf("AllegroBridgeSKILL must not register a repeating 3s design polling timer (invalidates interactive form DBIDs)")
 	}
 
 	// Verify embedded Capture DBO engineering guide contains key crash-prevention & BoomFlow lessons
