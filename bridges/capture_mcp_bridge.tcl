@@ -421,11 +421,96 @@ proc ::BoomFlowMCP::isNull {obj} {
     return [expr {$obj eq "" || $obj eq "NULL" || $obj eq "0x0" || $obj eq "0"}]
 }
 
+proc ::BoomFlowMCP::makeUntrackedCString {text} {
+    if {[llength [info commands DboTclHelper_sMakeCString]] > 0} {
+        if {[catch {set cs [DboTclHelper_sMakeCString $text 0]}] == 0} {
+            return [list $cs 1]
+        }
+    }
+    if {[llength [info commands DboTclHelper_sMakeCStringAppOwned]] > 0} {
+        if {[catch {set cs [DboTclHelper_sMakeCStringAppOwned]}] == 0} {
+            if {$text eq ""} {
+                return [list $cs 1]
+            }
+            if {[llength [info commands DboTclHelper_sSetCString]] > 0} {
+                if {[catch {DboTclHelper_sSetCString $cs $text}] == 0} {
+                    return [list $cs 1]
+                }
+            }
+            if {[llength [info commands DboTclHelper_sDeleteCString]] > 0} {
+                catch {DboTclHelper_sDeleteCString $cs}
+            }
+        }
+    }
+    if {[llength [info commands DboTclHelper_sMakeCString]] > 0} {
+        if {[catch {set cs [DboTclHelper_sMakeCString $text]}] == 0} {
+            return [list $cs 0]
+        }
+    }
+    return [list $text 0]
+}
+
+proc ::BoomFlowMCP::deleteUntrackedCString {handle manualFree} {
+    if {!$manualFree || $handle eq ""} { return }
+    if {[llength [info commands DboTclHelper_sDeleteCString]] > 0} {
+        catch {DboTclHelper_sDeleteCString $handle}
+    }
+}
+
+proc ::BoomFlowMCP::makeUntrackedInt {{initialValue 0}} {
+    if {[llength [info commands DboTclHelper_sMakeInt]] > 0} {
+        if {[catch {set ptr [DboTclHelper_sMakeInt $initialValue 0]}] == 0 && $ptr ne ""} {
+            return [list $ptr 1]
+        }
+    }
+    if {$initialValue == 0 && [llength [info commands DboTclHelper_sMakeIntAppOwned]] > 0} {
+        if {[catch {set ptr [DboTclHelper_sMakeIntAppOwned]}] == 0 && $ptr ne ""} {
+            return [list $ptr 1]
+        }
+    }
+    if {[llength [info commands DboTclHelper_sMakeInt]] > 0} {
+        if {[catch {set ptr [DboTclHelper_sMakeInt]}] == 0 && $ptr ne ""} {
+            return [list $ptr 0]
+        }
+    }
+    return [list "" 0]
+}
+
+proc ::BoomFlowMCP::deleteUntrackedInt {handle manualFree} {
+    if {!$manualFree || $handle eq ""} { return }
+    if {[llength [info commands DboTclHelper_sDeleteInt]] > 0} {
+        catch {DboTclHelper_sDeleteInt $handle}
+    }
+}
+
+proc ::BoomFlowMCP::makeUntrackedDboValueType {} {
+    if {[llength [info commands DboTclHelper_sMakeDboValueType]] > 0} {
+        if {[catch {set ptr [DboTclHelper_sMakeDboValueType 0]}] == 0 && $ptr ne ""} {
+            return [list $ptr 1]
+        }
+        if {[catch {set ptr [DboTclHelper_sMakeDboValueType]}] == 0 && $ptr ne ""} {
+            return [list $ptr 0]
+        }
+    }
+    return [list "" 0]
+}
+
+proc ::BoomFlowMCP::deleteUntrackedDboValueType {handle manualFree} {
+    if {!$manualFree || $handle eq ""} { return }
+    if {[llength [info commands DboTclHelper_sDeleteDboValueType]] > 0} {
+        catch {DboTclHelper_sDeleteDboValueType $handle}
+    }
+}
+
 proc ::BoomFlowMCP::getCString {obj method} {
     if {[::BoomFlowMCP::isNull $obj]} { return "" }
-    set cs [DboTclHelper_sMakeCString]
-    if {[catch {$obj $method $cs}]} { return "" }
-    return [DboTclHelper_sGetConstCharPtr $cs]
+    lassign [::BoomFlowMCP::makeUntrackedCString ""] cs owned
+    set val ""
+    if {[catch {$obj $method $cs}] == 0} {
+        catch {set val [DboTclHelper_sGetConstCharPtr $cs]}
+    }
+    ::BoomFlowMCP::deleteUntrackedCString $cs $owned
+    return $val
 }
 
 proc ::BoomFlowMCP::getObjId {obj st} {
@@ -672,11 +757,10 @@ proc ::BoomFlowMCP::getPartEffectiveProps {partObj st} {
             catch {set iterObj [$partObj NewEffectivePropsIter]}
         }
         if {![::BoomFlowMCP::isNull $iterObj]} {
-            set nameCs [DboTclHelper_sMakeCString ""]
-            set valCs [DboTclHelper_sMakeCString ""]
-            set pType "" ; set edPtr ""
-            catch {set pType [DboTclHelper_sMakeDboValueType]}
-            catch {set edPtr [DboTclHelper_sMakeInt]}
+            lassign [::BoomFlowMCP::makeUntrackedCString ""] nameCs nameOwned
+            lassign [::BoomFlowMCP::makeUntrackedCString ""] valCs valOwned
+            lassign [::BoomFlowMCP::makeUntrackedDboValueType] pType pTypeOwned
+            lassign [::BoomFlowMCP::makeUntrackedInt 0] edPtr edOwned
             if {$pType ne "" && $edPtr ne ""} {
                 set guard 0
                 while {$guard < 300} {
@@ -686,6 +770,7 @@ proc ::BoomFlowMCP::getPartEffectiveProps {partObj st} {
                     }
                     set isOk 0
                     catch {if {[$retSt OK] == 1} { set isOk 1 }}
+                    catch {$retSt -delete}
                     if {!$isOk} { break }
                     set usedEff 1
                     set pName [string trim [DboTclHelper_sGetConstCharPtr $nameCs]]
@@ -706,8 +791,11 @@ proc ::BoomFlowMCP::getPartEffectiveProps {partObj st} {
                 }
             }
             catch {delete_DboEffectivePropsIter $iterObj}
-            catch {DboTclHelper_sDeleteCString $nameCs}
-            catch {DboTclHelper_sDeleteCString $valCs}
+            catch {$iterObj -delete}
+            ::BoomFlowMCP::deleteUntrackedCString $nameCs $nameOwned
+            ::BoomFlowMCP::deleteUntrackedCString $valCs $valOwned
+            ::BoomFlowMCP::deleteUntrackedInt $edPtr $edOwned
+            ::BoomFlowMCP::deleteUntrackedDboValueType $pType $pTypeOwned
         }
     }
     if {!$usedEff} {

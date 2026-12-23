@@ -205,6 +205,10 @@ func TestVersionSyncAndEmbeddedKnowledgeAndBridgeSafety(t *testing.T) {
 		`NewEffectivePropsIter`,
 		`RemoveLib`,
 		`offpage_audit`,
+		`proc ::BoomFlowMCP::makeUntrackedCString`,
+		`proc ::BoomFlowMCP::deleteUntrackedCString`,
+		`proc ::BoomFlowMCP::makeUntrackedInt`,
+		`proc ::BoomFlowMCP::makeUntrackedDboValueType`,
 	} {
 		if !strings.Contains(assets.CaptureBridgeTCL, want) {
 			t.Fatalf("CaptureBridgeTCL missing expected feature/fix %q", want)
