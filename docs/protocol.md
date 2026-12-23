@@ -20,7 +20,7 @@ Example:
   "instanceId": "capture-29088-1796095936000",
   "token": "<64-hex-char per-session random secret>",
   "auth": "hmac-sha256",
-  "bridgeVersion": "0.3.1",
+  "bridgeVersion": "0.3.2",
   "protocolVersion": "1",
   "cadenceVersion": "17.2",
   "designs": ["D:\\Projects\\Demo\\DEMO.DSN"],

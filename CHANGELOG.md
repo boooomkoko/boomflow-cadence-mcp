@@ -2,6 +2,26 @@
 
 All notable changes to `boomflow-cadence-mcp` are documented in this file.
 
+## [v0.3.2] - 2026-12-23
+
+### OrCAD Capture Bridge Stability Fix
+
+- **OrCAD Capture Tcl Bridge (`bridges/capture_mcp_bridge.tcl`) — Fix Double-Free Crash on Edit Part Window Close**:
+  - Added untracked handle helpers (`makeUntrackedCString`/`deleteUntrackedCString`, `makeUntrackedInt`/`deleteUntrackedInt`, and `makeUntrackedDboValueType`/`deleteUntrackedDboValueType`) using `bAddToReleaseList = 0` or `*AppOwned` so manually deleted DBO helper handles are never left inside Cadence's global `DboTclHelper_sReleaseAllCreatedPtrs` tracking set.
+  - Updated `getCString` and `getPartEffectiveProps` (also explicitly deleting temporary `$retSt` and `$iterObj` handles) to prevent C++ heap double-free crashes when OrCAD Capture closes an Edit Part window (e.g. `capCheckPackageOnPartWindowClose`) or runs `DboTclHelper_sReleaseAllCreatedPtrs`.
+  - Added regression assertions in `internal/mcp/server_test.go` enforcing presence of the untracked handle helpers in the embedded Capture bridge.
+
+### 中文更新说明
+
+- **修复 OrCAD Capture 编辑器件关闭窗口时因 DBO 句柄双释放（Double-Free）导致的闪退问题**：
+  - 在 `bridges/capture_mcp_bridge.tcl` 中新增 `makeUntrackedCString`/`deleteUntrackedCString`、`makeUntrackedInt`/`deleteUntrackedInt` 与 `makeUntrackedDboValueType`/`deleteUntrackedDboValueType` 未跟踪分配/释放辅助函数（优先传 `bAddToReleaseList = 0` 或调用 `*AppOwned`），避免手动释放后句柄仍残留在 Cadence 全局 `DboTclHelper_sReleaseAllCreatedPtrs` 集合中。
+  - 同步改造 `getCString` 与 `getPartEffectiveProps`（并补充释放临时 `$retSt` 与 `$iterObj`），根治在 Capture 中执行属性读取后关闭 Edit Part 窗口触发 C++ 堆双释放崩溃的问题；在 `internal/mcp/server_test.go` 补充回归断言。
+
+### Upgrade Notes / 升级提示
+
+- **Upgrading from `v0.3.1`**: Run `boomflow-cadence-mcp.exe update` to update the binary, refresh the embedded bridge scripts, and hot-reload running OrCAD Capture sessions automatically.
+- **从 `v0.3.1` 升级**：运行 `boomflow-cadence-mcp.exe update` 即可自动更新二进制、刷新内置桥接脚本并对已运行的 OrCAD Capture 会话完成热重载。
+
 ## [v0.3.1] - 2026-12-18
 
 ### Cadence SPB 25.1 Compatibility & Allegro Bridge Fixes
