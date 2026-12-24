@@ -231,12 +231,17 @@ func TestVersionSyncAndEmbeddedKnowledgeAndBridgeSafety(t *testing.T) {
 		`SHUTDOWN\n`,
 		`--bridge-version`,
 		`bfmcp_register_design_triggers`,
+		`axlTriggerClear('open 'bfmcp_open_trigger)`,
+		`axlTriggerClear('save 'bfmcp_save_trigger)`,
 		`axlTriggerSet('open 'bfmcp_open_trigger)`,
 		`axlTriggerSet('save 'bfmcp_save_trigger)`,
 	} {
 		if !strings.Contains(assets.AllegroBridgeSKILL, want) {
 			t.Fatalf("AllegroBridgeSKILL missing expected hardening %q", want)
 		}
+	}
+	if count := strings.Count(assets.AllegroBridgeSKILL, `bfmcp_register_design_triggers()`); count != 2 {
+		t.Fatalf("expected bfmcp_register_design_triggers() once in procedure header and once at load lifecycle (count=2), got %d", count)
 	}
 	if strings.Contains(assets.AllegroBridgeSKILL, `axlUIWTimerAdd(nil 3000 nil`) {
 		t.Fatalf("AllegroBridgeSKILL must not register a repeating 3s design polling timer (invalidates interactive form DBIDs)")
