@@ -1,5 +1,5 @@
 ; ==============================================================================
-; boomflow-cadence-mcp -- Universal Allegro PCB Editor SKILL Bridge (v0.3.2)
+; boomflow-cadence-mcp -- Universal Allegro PCB Editor SKILL Bridge (v0.3.3)
 ; ==============================================================================
 ; Auto-load via allegro.ilinit:
 ;   load("C:/Users/<user>/AppData/Local/boomflow-cadence-mcp/bridges/allegro_mcp_bridge.il")
@@ -16,7 +16,7 @@
 ;   - Isolated `bfmcp_*` symbols so it never conflicts with BoomFlow or user SKILL.
 ; ==============================================================================
 
-defvar(bfmcp_bridge_version "0.3.2")
+defvar(bfmcp_bridge_version "0.3.3")
 
 unless(boundp('bfmcp_state)
     defvar(bfmcp_state ncons(nil))

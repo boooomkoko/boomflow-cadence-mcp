@@ -2,6 +2,27 @@
 
 All notable changes to `boomflow-cadence-mcp` are documented in this file.
 
+## [v0.3.3] - 2026-12-24
+
+### Allegro Bridge Trigger Registration Fix
+
+- **Allegro SKILL Bridge (`bridges/allegro_mcp_bridge.il`) — Eliminate Duplicate `open` / `save` Trigger Warnings**:
+  - Removed the redundant `bfmcp_register_design_triggers()` call inside the `READY:` handshake handler of `bfmcp_handle_stdout_line`, keeping a single load-time lifecycle registration.
+  - Updated `bfmcp_register_design_triggers()` to call `axlTriggerClear('open 'bfmcp_open_trigger)` and `axlTriggerClear('save 'bfmcp_save_trigger)` prior to `axlTriggerSet`, ensuring hot-reloads and multi-`ilinit` environments remain statelessly idempotent without `*WARNING* Function bfmcp_open_trigger / bfmcp_save_trigger already registered` spam in Allegro's Command window.
+  - Added regression assertions in `internal/mcp/server_test.go` verifying `axlTriggerClear` usage and single lifecycle registration.
+
+### 中文更新说明
+
+- **消除 Allegro 桥接启动及热重载时 `bfmcp_open_trigger` / `bfmcp_save_trigger` 重复注册警告**：
+  - 移除 `bridges/allegro_mcp_bridge.il` 中 `READY:` 握手回调里多余的 `bfmcp_register_design_triggers()` 调用，仅保留脚本加载期的单次生命周期注册。
+  - 在 `bfmcp_register_design_triggers()` 中调用 `axlTriggerSet` 前先执行 `axlTriggerClear`，确保脚本热重载或多份 `allegro.ilinit` 环境下完全幂等、不再在 Allegro Command 窗口刷出 `*WARNING* Function bfmcp_open_trigger / bfmcp_save_trigger already registered`。
+  - 在 `internal/mcp/server_test.go` 补充回归断言约束。
+
+### Upgrade Notes / 升级提示
+
+- **Upgrading from `v0.3.2`**: Run `boomflow-cadence-mcp.exe update` (or `install`) to update the binary and refresh `allegro_mcp_bridge.il`, then reload the bridge or restart Allegro.
+- **从 `v0.3.2` 升级**：运行 `boomflow-cadence-mcp.exe update`（或 `install`）自动更新二进制并刷新内置 `allegro_mcp_bridge.il`，随后重新加载脚本或重启 Allegro 即可消除警告。
+
 ## [v0.3.2] - 2026-12-23
 
 ### OrCAD Capture Bridge Stability Fix

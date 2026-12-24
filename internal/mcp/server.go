@@ -14,7 +14,7 @@ import (
 
 const (
 	ServerName       = "boomflow-cadence-mcp"
-	ServerVersion    = "0.3.2"
+	ServerVersion    = "0.3.3"
 	DefaultMCPProto  = "2025-03-26"
 	FallbackMCPProto = "2024-11-05"
 )
